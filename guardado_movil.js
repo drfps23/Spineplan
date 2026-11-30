@@ -1,6 +1,6 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V2 (guardado_movil.js): GUARDADO MÓVIL BILINGÜE (ES / EN)
-// 100% aislado: Bóveda Local (IndexedDB) + Share Nativo sincronizado con currentLang
+// MÓDULO INDEPENDIENTE V3 (guardado_movil.js): GUARDADO MÓVIL BILINGÜE (ES / EN)
+// Enganche directo a window.setLanguage() + lectura real del idioma en el DOM
 // ============================================================================
 
 (function() {
@@ -51,17 +51,85 @@
             }
         };
 
-        function getLangKey() {
+        function hookSetLanguage() {
             try {
-                if (typeof currentLang !== 'undefined' && currentLang) {
-                    return String(currentLang).toLowerCase().startsWith('en') ? 'en' : 'es';
-                }
-                const sel = document.querySelector('header select, select[id*="lang"]');
-                if (sel && sel.value) {
-                    return String(sel.value).toLowerCase().startsWith('en') ? 'en' : 'es';
+                if (typeof window.setLanguage === 'function' && !window.setLanguage.__spHooked) {
+                    const orig = window.setLanguage;
+                    const wrapped = function(lang) {
+                        const res = orig.apply(this, arguments);
+                        const norm = String(lang || '').toLowerCase().trim().startsWith('en') ? 'en' : 'es';
+                        window.__spActiveLang = norm;
+                        window.__spLastLangHookTs = Date.now();
+                        document.dispatchEvent(new CustomEvent('spineplan-lang-changed', { detail: { lang: norm } }));
+                        return res;
+                    };
+                    wrapped.__spHooked = true;
+                    window.setLanguage = wrapped;
                 }
             } catch (e) {}
-            return 'es';
+        }
+
+        function detectDomLanguage() {
+            try {
+                const selects = Array.from(document.querySelectorAll('select'));
+                for (let i = 0; i < selects.length; i++) {
+                    const opts = Array.from(selects[i].options || []).map(o => (o.value || '').toLowerCase().trim());
+                    const hasEs = opts.some(v => v === 'es' || v.startsWith('es-') || v === 'esp');
+                    const hasEn = opts.some(v => v === 'en' || v.startsWith('en-') || v === 'eng');
+                    if (hasEs && hasEn) {
+                        const val = (selects[i].value || '').toLowerCase().trim();
+                        if (val.startsWith('en')) return 'en';
+                        if (val.startsWith('es')) return 'es';
+                    }
+                }
+
+                const buttons = Array.from(document.querySelectorAll('button'));
+                for (let i = 0; i < buttons.length; i++) {
+                    const id = buttons[i].id || '';
+                    if (id.startsWith('sp-') || id.startsWith('cc-') || id.startsWith('btn-top-') || id.startsWith('legal-')) continue;
+                    const txt = (buttons[i].textContent || '').toLowerCase().trim();
+                    if (!txt) continue;
+                    if (txt.includes('compare') || txt.includes('surgical report') || txt.includes('download editable') || txt.includes('open saved')) return 'en';
+                    if (txt.includes('comparar') || txt.includes('reporte quirúrgico') || txt.includes('descargar estudio editable') || txt.includes('abrir estudio guardado')) return 'es';
+                }
+
+                const passInput = document.querySelector('input[type="password"]');
+                if (passInput && passInput.placeholder) {
+                    const ph = passInput.placeholder.toLowerCase();
+                    if (ph.includes('password')) return 'en';
+                    if (ph.includes('contraseña')) return 'es';
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        function getLangKey() {
+            hookSetLanguage();
+            if (window.__spActiveLang && (Date.now() - (window.__spLastLangHookTs || 0) < 2000)) {
+                return window.__spActiveLang;
+            }
+            const domLang = detectDomLanguage();
+            if (domLang) {
+                window.__spActiveLang = domLang;
+                return domLang;
+            }
+            if (window.__spActiveLang) return window.__spActiveLang;
+            try {
+                const vars = [
+                    typeof currentLang !== 'undefined' ? currentLang : null,
+                    typeof currentLanguage !== 'undefined' ? currentLanguage : null,
+                    typeof appLang !== 'undefined' ? appLang : null,
+                    typeof selectedLang !== 'undefined' ? selectedLang : null
+                ];
+                for (let i = 0; i < vars.length; i++) {
+                    if (typeof vars[i] === 'string') {
+                        const v = vars[i].toLowerCase().trim();
+                        if (v.startsWith('en')) return 'en';
+                        if (v.startsWith('es')) return 'es';
+                    }
+                }
+            } catch (e) {}
+            return 'en';
         }
 
         function t() {
@@ -134,9 +202,7 @@
 
         URL.createObjectURL = function(obj) {
             const url = origCreateObjectURL(obj);
-            if (obj instanceof Blob) {
-                blobRegistry.set(url, obj);
-            }
+            if (obj instanceof Blob) blobRegistry.set(url, obj);
             return url;
         };
 
@@ -153,9 +219,7 @@
 
         async function extractTextFromAnchor(anchor) {
             const href = anchor.getAttribute('href') || anchor.href || '';
-            if (blobRegistry.has(href)) {
-                return await blobRegistry.get(href).text();
-            }
+            if (blobRegistry.has(href)) return await blobRegistry.get(href).text();
             if (href.startsWith('blob:') || href.startsWith('data:')) {
                 const res = await fetch(href);
                 return await res.text();
@@ -167,13 +231,10 @@
         let bypassAnchorHook = false;
 
         HTMLAnchorElement.prototype.click = function() {
-            if (bypassAnchorHook) {
-                return origAnchorClick.apply(this, arguments);
-            }
+            if (bypassAnchorHook) return origAnchorClick.apply(this, arguments);
 
             const dlName = (this.getAttribute('download') || this.download || '').trim();
-            const isSpineFile = dlName.toLowerCase().endsWith('.spine') ||
-                                dlName.toLowerCase().includes('.spine.');
+            const isSpineFile = dlName.toLowerCase().endsWith('.spine') || dlName.toLowerCase().includes('.spine.');
 
             if (isSpineFile && isMobileDevice()) {
                 const anchorEl = this;
@@ -192,9 +253,7 @@
                         console.warn('Vault save error:', err);
                     }
                     showMobileSaveSheet(finalName, textContent, savedRecord);
-                }).catch(() => {
-                    triggerDirectDownload(anchorEl);
-                });
+                }).catch(() => triggerDirectDownload(anchorEl));
                 return;
             }
 
@@ -221,15 +280,10 @@
                 bypassAnchorHook = true;
                 origAnchorClick.call(a);
                 bypassAnchorHook = false;
-                if (!wasInDom) {
-                    setTimeout(() => a.remove(), 2000);
-                }
-                if (createdUrl) {
-                    setTimeout(() => origRevokeObjectURL(createdUrl), 60000);
-                }
+                if (!wasInDom) setTimeout(() => a.remove(), 2000);
+                if (createdUrl) setTimeout(() => origRevokeObjectURL(createdUrl), 60000);
             } catch (e) {
                 bypassAnchorHook = false;
-                console.warn('Direct download error:', e);
             }
         }
 
@@ -271,9 +325,7 @@
 
                 if (!isImageOnly && (acc.includes('spine') || acc.includes('json') || idCls.includes('project') || idCls.includes('spine') || idCls.includes('study') || idCls.includes('load'))) {
                     inp.dataset.spineProjectInput = 'true';
-                    if (isMobileDevice() && acc.includes('spine')) {
-                        inp.removeAttribute('accept');
-                    }
+                    if (isMobileDevice() && acc.includes('spine')) inp.removeAttribute('accept');
                 }
             });
         }
@@ -290,11 +342,8 @@
                         this.files = dt.files;
                         this.dispatchEvent(new Event('change', { bubbles: true }));
                         return;
-                    } catch (e) {
-                        console.warn('Vault inject error:', e);
-                    }
+                    } catch (e) {}
                 }
-
                 const acc = (this.getAttribute('accept') || '').toLowerCase();
                 if (isMobileDevice() && acc.includes('spine')) {
                     this.dataset.spineProjectInput = 'true';
@@ -309,7 +358,7 @@
             return btns.find(b => {
                 if (b.id && b.id.startsWith('sp-mobile-')) return false;
                 const txt = (b.innerText || '').toLowerCase();
-                return keywords.some(k => txt.includes(k)) && (txt.includes('abrir') || txt.includes('open') || txt.includes('load'));
+                return keywords.some(k => txt.includes(k)) && (txt.includes('abrir') || txt.includes('open') || txt.includes('load') || txt.includes('import'));
             });
         }
 
@@ -340,7 +389,6 @@
                 alert(t().loaderMissing);
                 return false;
             } catch (err) {
-                console.warn('Error loading study:', err);
                 return false;
             }
         }
@@ -365,22 +413,14 @@
                 <div class="bg-gray-900 border border-purple-500 rounded-xl max-w-sm w-full p-4 space-y-3 text-xs text-gray-200 shadow-2xl" onclick="event.stopPropagation()">
                     <div class="flex justify-between items-center border-b border-gray-800 pb-2">
                         <span class="text-purple-400 font-bold text-sm">${L.sheetTitle}</span>
-                        <button type="button" id="sp-mobile-sheet-x" class="text-gray-400 hover:text-white bg-gray-800 rounded px-2 py-0.5 font-bold">&times;</button>
+                        <button type="button" id="sp-mobile-sheet-x" class="text-gray-400 hover:text-white bg-gray-800 rounded px-2 py-0.5 font-bold">×</button>
                     </div>
-                    <div class="bg-emerald-950/50 border border-emerald-500/50 rounded-lg p-2.5 text-[11px] text-emerald-200">
-                        ${L.savedOk(filename, sizeKB)}
-                    </div>
+                    <div class="bg-emerald-950/50 border border-emerald-500/50 rounded-lg p-2.5 text-[11px] text-emerald-200">${L.savedOk(filename, sizeKB)}</div>
                     <p class="text-[11px] text-gray-400 leading-snug">${L.sheetDesc}</p>
                     <div class="space-y-2 pt-1">
-                        <button type="button" id="sp-mobile-btn-share" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-colors">
-                            ${L.btnShare}
-                        </button>
-                        <button type="button" id="sp-mobile-btn-dl" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-colors">
-                            ${L.btnDl}
-                        </button>
-                        <button type="button" id="sp-mobile-btn-done" class="w-full bg-gray-800 hover:bg-gray-700 text-gray-200 font-semibold py-2 px-3 rounded-lg text-xs transition-colors">
-                            ${L.btnDone}
-                        </button>
+                        <button type="button" id="sp-mobile-btn-share" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-colors">${L.btnShare}</button>
+                        <button type="button" id="sp-mobile-btn-dl" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-colors">${L.btnDl}</button>
+                        <button type="button" id="sp-mobile-btn-done" class="w-full bg-gray-800 hover:bg-gray-700 text-gray-200 font-semibold py-2 px-3 rounded-lg text-xs transition-colors">${L.btnDone}</button>
                     </div>
                 </div>
             `;
@@ -390,9 +430,7 @@
 
             document.getElementById('sp-mobile-sheet-x').onclick = () => overlay.remove();
             document.getElementById('sp-mobile-btn-done').onclick = () => overlay.remove();
-            document.getElementById('sp-mobile-btn-share').onclick = async () => {
-                await shareOrSaveFileNative(filename, textContent);
-            };
+            document.getElementById('sp-mobile-btn-share').onclick = async () => await shareOrSaveFileNative(filename, textContent);
             document.getElementById('sp-mobile-btn-dl').onclick = () => {
                 const blob = new Blob([textContent], { type: 'application/octet-stream' });
                 triggerDirectDownload(blob, filename);
@@ -403,11 +441,7 @@
             closeAllMobileVaultModals();
             const L = t();
             let items = [];
-            try {
-                items = await listMobileVault();
-            } catch (e) {
-                console.warn(e);
-            }
+            try { items = await listMobileVault(); } catch (e) {}
 
             const overlay = document.createElement('div');
             overlay.id = 'sp-mobile-vault-modal';
@@ -436,11 +470,9 @@
                 <div class="bg-gray-900 border border-sky-500 rounded-xl max-w-md w-full max-h-[85vh] flex flex-col text-xs text-gray-200 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
                     <div class="flex justify-between items-center bg-gray-950 px-4 py-3 border-b border-gray-800">
                         <span class="text-sky-400 font-bold text-sm">${L.vaultTitle}</span>
-                        <button type="button" id="sp-vault-close-x" class="text-gray-400 hover:text-white bg-gray-800 rounded px-2.5 py-1 font-bold">&times;</button>
+                        <button type="button" id="sp-vault-close-x" class="text-gray-400 hover:text-white bg-gray-800 rounded px-2.5 py-1 font-bold">×</button>
                     </div>
-                    <div class="p-3.5 overflow-y-auto space-y-2.5 flex-1">
-                        ${listHtml}
-                    </div>
+                    <div class="p-3.5 overflow-y-auto space-y-2.5 flex-1">${listHtml}</div>
                     <div class="bg-gray-950 px-4 py-2.5 border-t border-gray-800 flex justify-between items-center">
                         <span class="text-[10px] text-gray-400">${L.vaultFoot}</span>
                         <button type="button" id="sp-vault-close-btn" class="bg-gray-800 hover:bg-gray-700 text-white font-bold px-3.5 py-1.5 rounded text-xs">${L.btnClose}</button>
@@ -460,14 +492,12 @@
                     if (rec) loadRecordIntoSpinePlan(rec);
                 };
             });
-
             overlay.querySelectorAll('[data-vault-share]').forEach(btn => {
                 btn.onclick = async () => {
                     const rec = items.find(i => i.id === btn.getAttribute('data-vault-share'));
                     if (rec) await shareOrSaveFileNative(rec.name, rec.content);
                 };
             });
-
             overlay.querySelectorAll('[data-vault-del]').forEach(btn => {
                 btn.onclick = async () => {
                     const id = btn.getAttribute('data-vault-del');
@@ -490,6 +520,7 @@
         }
 
         function injectMobileVaultButtonInExportModal() {
+            hookSetLanguage();
             tagProjectInputs();
             if (document.getElementById('sp-mobile-vault-trigger')) {
                 updateVaultBadgeCount();
@@ -514,21 +545,17 @@
             updateVaultBadgeCount();
         }
 
-        document.addEventListener('click', function() {
-            setTimeout(injectMobileVaultButtonInExportModal, 120);
-        });
+        document.addEventListener('spineplan-lang-changed', updateVaultBadgeCount);
+        document.addEventListener('click', () => setTimeout(injectMobileVaultButtonInExportModal, 120));
+        document.addEventListener('change', () => setTimeout(updateVaultBadgeCount, 80));
 
-        document.addEventListener('change', function(e) {
-            if (e.target && e.target.tagName === 'SELECT') {
-                setTimeout(updateVaultBadgeCount, 60);
-            }
-        });
-
-        window.addEventListener('load', function() {
+        window.addEventListener('load', () => {
+            hookSetLanguage();
             tagProjectInputs();
             injectMobileVaultButtonInExportModal();
         });
+        hookSetLanguage();
     } catch (err) {
-        console.warn('Módulo guardado móvil V2:', err);
+        console.warn('Módulo guardado móvil V3:', err);
     }
 })();
