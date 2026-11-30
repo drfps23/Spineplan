@@ -761,11 +761,10 @@
             }
         };
 
-        // 1. INYECTAR BOTÓN 📦 EN EL HEADER (JUNTO A ⚖️ Y ❓)
+       // 1. INYECTAR BOTÓN 📦 EN EL HEADER (CON RESPALDO INFALIBLE EN PC Y MÓVIL)
         function injectHeaderCommercialButton() {
-            const legalBtn = document.getElementById('btn-top-legal');
-            const helpBtn = document.getElementById('btn-top-help');
-            const anchorBtn = legalBtn || helpBtn;
+            const header = document.querySelector('header');
+            if (!header) return;
 
             let btn = document.getElementById('btn-top-commercial');
             if (!btn) {
@@ -775,6 +774,7 @@
                 btn.innerHTML = '📦';
                 btn.title = 'Pedido de Material Quirúrgico a Casa Comercial';
                 btn.className = 'bg-amber-500/25 hover:bg-amber-500 text-amber-300 hover:text-gray-950 border border-amber-500/60 px-2 py-1 rounded-md text-xs font-bold transition-colors flex items-center justify-center shadow-sm select-none shrink-0';
+                btn.style.flexShrink = '0';
                 btn.addEventListener('click', function(e) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -782,9 +782,37 @@
                 });
             }
 
-            if (anchorBtn && anchorBtn.parentNode && btn.parentNode !== anchorBtn.parentNode) {
+            // Si ya está montado dentro del header, no moverlo
+            if (header.contains(btn)) return;
+
+            const legalBtn = document.getElementById('btn-top-legal');
+            const helpBtn = document.getElementById('btn-top-help');
+            const anchorBtn = legalBtn || helpBtn;
+
+            if (anchorBtn && anchorBtn.parentNode) {
                 anchorBtn.parentNode.insertBefore(btn, anchorBtn);
+                return;
             }
+
+            const scrollStrip = header.querySelector('.sp-icon-strip-scroll');
+            if (scrollStrip) {
+                scrollStrip.insertBefore(btn, scrollStrip.firstChild);
+                return;
+            }
+
+            const langSel = header.querySelector('select');
+            if (langSel && langSel.parentNode) {
+                langSel.parentNode.insertBefore(btn, langSel);
+                return;
+            }
+
+            const anyHeaderBtn = header.querySelector('button');
+            if (anyHeaderBtn && anyHeaderBtn.parentNode) {
+                anyHeaderBtn.parentNode.insertBefore(btn, anyHeaderBtn);
+                return;
+            }
+
+            header.appendChild(btn);
         }
 
         // 2. INYECTAR BOTÓN EN EL MODAL "GUARDAR Y EXPORTAR" (DEBAJO DE REPORTE QUIRÚRGICO PDF)
@@ -819,14 +847,21 @@
         }
 
         document.addEventListener('click', function() {
-            setTimeout(injectExportModalCommercialButton, 120);
+            setTimeout(init, 150);
         });
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
 
         window.addEventListener('load', function() {
             init();
-            setTimeout(init, 600);
+            setTimeout(init, 400);
+            setTimeout(init, 1200);
+            setTimeout(init, 2500);
         });
-        init();
     } catch (err) {
         console.warn('Módulo casa_comercial:', err);
     }
