@@ -1,6 +1,6 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE (guardado_movil.js): GUARDADO Y APERTURA EDITABLE EN CELULARES
-// 100% aislado: No altera archivos previos. Agrega Bóveda Local (IndexedDB) + Share Nativo
+// MÓDULO INDEPENDIENTE V2 (guardado_movil.js): GUARDADO MÓVIL BILINGÜE (ES / EN)
+// 100% aislado: Bóveda Local (IndexedDB) + Share Nativo sincronizado con currentLang
 // ============================================================================
 
 (function() {
@@ -10,14 +10,69 @@
         const blobRegistry = new Map();
         let pendingVaultFile = null;
 
+        const TEXTS = {
+            es: {
+                vaultBtn: (n) => `📱 Estudios en Memoria del Celular (${n})`,
+                vaultBtnInit: '📱 Estudios en Memoria del Celular',
+                shareTitle: 'Estudio Editable SpinePlan Pro',
+                sheetTitle: '📱 Guardar Estudio en Celular',
+                savedOk: (name, kb) => `✅ <strong>Guardado en el celular:</strong> El estudio <span class="text-white font-semibold">${name}</span> (${kb} KB) ya quedó respaldado en la bóveda local de tu teléfono para reabrirlo cuando quieras.`,
+                sheetDesc: 'Si además deseas guardar el archivo físico en <strong>Archivos (iPhone)</strong>, <strong>Descargas</strong> o <strong>Google Drive</strong>, elige una opción:',
+                btnShare: '📤 Guardar en Archivos / Drive / Compartir',
+                btnDl: '⬇️ Descargar Archivo (.spine) al Teléfono',
+                btnDone: 'Listo (Solo mantener en Bóveda Local)',
+                vaultTitle: '📱 Estudios Guardados en el Dispositivo',
+                vaultEmpty: 'Todavía no hay estudios guardados en la memoria local de este dispositivo.<br><br>Toca <strong>💾 Descargar Estudio Editable (.spine)</strong> en tu celular para guardarlo aquí automáticamente.',
+                btnOpen: '📂 Abrir',
+                btnFile: '📤 Archivo',
+                btnDel: '🗑️ Borrar',
+                vaultFoot: '100% local en tu dispositivo (privado)',
+                btnClose: 'Cerrar',
+                loaderMissing: 'No se encontró el cargador de estudios en esta pantalla. Abre primero el menú Guardar y Exportar.'
+            },
+            en: {
+                vaultBtn: (n) => `📱 Studies in Device Memory (${n})`,
+                vaultBtnInit: '📱 Studies in Device Memory',
+                shareTitle: 'SpinePlan Pro Editable Study',
+                sheetTitle: '📱 Save Study on Mobile',
+                savedOk: (name, kb) => `✅ <strong>Saved on device:</strong> Study <span class="text-white font-semibold">${name}</span> (${kb} KB) is now stored in your phone's local vault so you can reopen it anytime.`,
+                sheetDesc: 'If you also want to save the physical file to <strong>Files (iPhone)</strong>, <strong>Downloads</strong>, or <strong>Google Drive</strong>, choose an option:',
+                btnShare: '📤 Save to Files / Drive / Share',
+                btnDl: '⬇️ Download File (.spine) to Device',
+                btnDone: 'Done (Keep in Local Vault Only)',
+                vaultTitle: '📱 Studies Saved on This Device',
+                vaultEmpty: 'No studies saved in this device\'s local memory yet.<br><br>Tap <strong>💾 Download Editable Study (.spine)</strong> on your phone to store it here automatically.',
+                btnOpen: '📂 Open',
+                btnFile: '📤 File',
+                btnDel: '🗑️ Delete',
+                vaultFoot: '100% local on your device (private)',
+                btnClose: 'Close',
+                loaderMissing: 'Study loader not found on this screen. Please open the Save and Export menu first.'
+            }
+        };
+
+        function getLangKey() {
+            try {
+                if (typeof currentLang !== 'undefined' && currentLang) {
+                    return String(currentLang).toLowerCase().startsWith('en') ? 'en' : 'es';
+                }
+                const sel = document.querySelector('header select, select[id*="lang"]');
+                if (sel && sel.value) {
+                    return String(sel.value).toLowerCase().startsWith('en') ? 'en' : 'es';
+                }
+            } catch (e) {}
+            return 'es';
+        }
+
+        function t() {
+            return TEXTS[getLangKey()];
+        }
+
         function isMobileDevice() {
             return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
                    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
         }
 
-        // --------------------------------------------------------------------
-        // 1. BÓVEDA LOCAL EN EL DISPOSITIVO (IndexedDB - 100% privada/offline)
-        // --------------------------------------------------------------------
         function openVaultDB() {
             return new Promise((resolve, reject) => {
                 const req = indexedDB.open(DB_NAME, 1);
@@ -42,7 +97,7 @@
                     id: 'sp_' + Date.now(),
                     name: cleanName,
                     date: new Date().toLocaleString(),
-                    sizeKB: Math.max(1, Math.round((textContent.length * 1) / 1024)),
+                    sizeKB: Math.max(1, Math.round(textContent.length / 1024)),
                     content: textContent
                 };
                 store.put(record);
@@ -74,9 +129,6 @@
             });
         }
 
-        // --------------------------------------------------------------------
-        // 2. PROTEGER BLOBS Y RETRASAR REVOCACIÓN (FIX CRÍTICO PARA SAFARI iOS)
-        // --------------------------------------------------------------------
         const origCreateObjectURL = URL.createObjectURL.bind(URL);
         const origRevokeObjectURL = URL.revokeObjectURL.bind(URL);
 
@@ -90,7 +142,6 @@
 
         URL.revokeObjectURL = function(url) {
             if (blobRegistry.has(url)) {
-                // Dar 60 segundos a Safari/Android para completar la lectura del archivo
                 setTimeout(() => {
                     blobRegistry.delete(url);
                     try { origRevokeObjectURL(url); } catch (e) {}
@@ -112,9 +163,6 @@
             return null;
         }
 
-        // --------------------------------------------------------------------
-        // 3. INTERCEPTAR DESCARGA DE .spine EN MÓVILES (NO ALTERA PC)
-        // --------------------------------------------------------------------
         const origAnchorClick = HTMLAnchorElement.prototype.click;
         let bypassAnchorHook = false;
 
@@ -129,7 +177,7 @@
 
             if (isSpineFile && isMobileDevice()) {
                 const anchorEl = this;
-                const finalName = dlName || `Estudio_SpinePlan_${Date.now()}.spine`;
+                const finalName = dlName || `SpinePlan_Study_${Date.now()}.spine`;
 
                 extractTextFromAnchor(anchorEl).then(async (textContent) => {
                     if (!textContent) {
@@ -141,7 +189,7 @@
                         savedRecord = await saveToMobileVault(finalName, textContent);
                         updateVaultBadgeCount();
                     } catch (err) {
-                        console.warn('No se pudo guardar en bóveda local:', err);
+                        console.warn('Vault save error:', err);
                     }
                     showMobileSaveSheet(finalName, textContent, savedRecord);
                 }).catch(() => {
@@ -163,7 +211,7 @@
                     createdUrl = origCreateObjectURL(anchorOrBlob);
                     a = document.createElement('a');
                     a.href = createdUrl;
-                    a.download = filename || 'Estudio_SpinePlan.spine';
+                    a.download = filename || 'SpinePlan_Study.spine';
                 }
                 const wasInDom = document.body.contains(a);
                 if (!wasInDom) {
@@ -181,7 +229,7 @@
                 }
             } catch (e) {
                 bypassAnchorHook = false;
-                console.warn('Error descarga directa:', e);
+                console.warn('Direct download error:', e);
             }
         }
 
@@ -190,27 +238,19 @@
             const blob = new Blob([textContent], { type: 'application/json' });
 
             if (navigator.share) {
-                // Intento 1: compartir como .spine nativo
                 const spineFile = new File([textContent], safeName, { type: 'application/octet-stream' });
                 if (!navigator.canShare || navigator.canShare({ files: [spineFile] })) {
                     try {
-                        await navigator.share({
-                            title: 'Estudio Editable SpinePlan Pro',
-                            files: [spineFile]
-                        });
+                        await navigator.share({ title: t().shareTitle, files: [spineFile] });
                         return true;
                     } catch (err) {
                         if (err && err.name === 'AbortError') return false;
                     }
                 }
-                // Intento 2: iOS a veces exige extensión .json en el menú Compartir
                 const jsonFile = new File([textContent], safeName + '.json', { type: 'application/json' });
                 if (!navigator.canShare || navigator.canShare({ files: [jsonFile] })) {
                     try {
-                        await navigator.share({
-                            title: 'Estudio Editable SpinePlan Pro',
-                            files: [jsonFile]
-                        });
+                        await navigator.share({ title: t().shareTitle, files: [jsonFile] });
                         return true;
                     } catch (err) {
                         if (err && err.name === 'AbortError') return false;
@@ -218,15 +258,10 @@
                 }
             }
 
-            // Respaldo: descarga directa por navegador
             triggerDirectDownload(blob, safeName);
             return true;
         }
 
-        // --------------------------------------------------------------------
-        // 4. INTERCEPTAR <input type="file"> PARA DESBLOQUEAR .spine EN iOS/ANDROID
-        //    Y PERMITIR REABRIR DIRECTO DESDE LA BÓVEDA DEL CELULAR
-        // --------------------------------------------------------------------
         function tagProjectInputs() {
             const inputs = document.querySelectorAll('input[type="file"]');
             inputs.forEach(inp => {
@@ -236,7 +271,6 @@
 
                 if (!isImageOnly && (acc.includes('spine') || acc.includes('json') || idCls.includes('project') || idCls.includes('spine') || idCls.includes('study') || idCls.includes('load'))) {
                     inp.dataset.spineProjectInput = 'true';
-                    // En iOS/Android quitar accept=".spine" evita que el archivo salga bloqueado en gris
                     if (isMobileDevice() && acc.includes('spine')) {
                         inp.removeAttribute('accept');
                     }
@@ -247,7 +281,6 @@
         const origInputClick = HTMLInputElement.prototype.click;
         HTMLInputElement.prototype.click = function() {
             if (this.type === 'file') {
-                // Si venimos de abrir un estudio desde la Bóveda del Celular, inyectarlo directo
                 if (pendingVaultFile) {
                     const fileToInject = pendingVaultFile;
                     pendingVaultFile = null;
@@ -258,11 +291,10 @@
                         this.dispatchEvent(new Event('change', { bubbles: true }));
                         return;
                     } catch (e) {
-                        console.warn('Error inyectando archivo desde bóveda:', e);
+                        console.warn('Vault inject error:', e);
                     }
                 }
 
-                // Desbloquear extensión .spine en el selector de archivos móvil
                 const acc = (this.getAttribute('accept') || '').toLowerCase();
                 if (isMobileDevice() && acc.includes('spine')) {
                     this.dataset.spineProjectInput = 'true';
@@ -272,12 +304,20 @@
             return origInputClick.apply(this, arguments);
         };
 
+        function findModalButtonByText(keywords) {
+            const btns = Array.from(document.querySelectorAll('button'));
+            return btns.find(b => {
+                if (b.id && b.id.startsWith('sp-mobile-')) return false;
+                const txt = (b.innerText || '').toLowerCase();
+                return keywords.some(k => txt.includes(k)) && (txt.includes('abrir') || txt.includes('open') || txt.includes('load'));
+            });
+        }
+
         function loadRecordIntoSpinePlan(record) {
             try {
                 tagProjectInputs();
                 const file = new File([record.content], record.name, { type: 'application/json' });
 
-                // Opción A: Usar input[type="file"] ya existente del proyecto
                 const existingInput = document.querySelector('input[type="file"][data-spine-project-input="true"]');
                 if (existingInput) {
                     const dt = new DataTransfer();
@@ -288,8 +328,7 @@
                     return true;
                 }
 
-                // Opción B: Pulsar internamente el botón "Abrir Estudio Guardado (.spine)" para que nuestro hook inyecte el archivo
-                const openBtn = findModalButtonByText(['abrir estudio guardado', 'open saved', '.spine']);
+                const openBtn = findModalButtonByText(['abrir estudio guardado', 'open saved', 'load study', '.spine']);
                 if (openBtn) {
                     pendingVaultFile = file;
                     openBtn.click();
@@ -298,26 +337,14 @@
                     return true;
                 }
 
-                alert('No se encontró el cargador de estudios en esta pantalla. Abre primero el menú Guardar y Exportar.');
+                alert(t().loaderMissing);
                 return false;
             } catch (err) {
-                console.warn('Error cargando estudio en SpinePlan:', err);
+                console.warn('Error loading study:', err);
                 return false;
             }
         }
 
-        function findModalButtonByText(keywords) {
-            const btns = Array.from(document.querySelectorAll('button'));
-            return btns.find(b => {
-                if (b.id && b.id.startsWith('sp-mobile-')) return false;
-                const txt = (b.innerText || '').toLowerCase();
-                return keywords.some(k => txt.includes(k)) && (txt.includes('abrir') || txt.includes('open'));
-            });
-        }
-
-        // --------------------------------------------------------------------
-        // 5. INTERFAZ VISUAL: HOJA DE GUARDADO MÓVIL + BÓVEDA DE ESTUDIOS
-        // --------------------------------------------------------------------
         function closeAllMobileVaultModals() {
             const m1 = document.getElementById('sp-mobile-save-sheet');
             const m2 = document.getElementById('sp-mobile-vault-modal');
@@ -327,6 +354,7 @@
 
         function showMobileSaveSheet(filename, textContent, savedRecord) {
             closeAllMobileVaultModals();
+            const L = t();
             const sizeKB = savedRecord ? savedRecord.sizeKB : Math.max(1, Math.round(textContent.length / 1024));
 
             const overlay = document.createElement('div');
@@ -336,24 +364,22 @@
             overlay.innerHTML = `
                 <div class="bg-gray-900 border border-purple-500 rounded-xl max-w-sm w-full p-4 space-y-3 text-xs text-gray-200 shadow-2xl" onclick="event.stopPropagation()">
                     <div class="flex justify-between items-center border-b border-gray-800 pb-2">
-                        <span class="text-purple-400 font-bold text-sm">📱 Guardar Estudio en Celular</span>
+                        <span class="text-purple-400 font-bold text-sm">${L.sheetTitle}</span>
                         <button type="button" id="sp-mobile-sheet-x" class="text-gray-400 hover:text-white bg-gray-800 rounded px-2 py-0.5 font-bold">&times;</button>
                     </div>
                     <div class="bg-emerald-950/50 border border-emerald-500/50 rounded-lg p-2.5 text-[11px] text-emerald-200">
-                        ✅ <strong>Guardado en el celular:</strong> El estudio <span class="text-white font-semibold">${filename}</span> (${sizeKB} KB) ya quedó respaldado en la bóveda local de tu teléfono para reabrirlo cuando quieras.
+                        ${L.savedOk(filename, sizeKB)}
                     </div>
-                    <p class="text-[11px] text-gray-400 leading-snug">
-                        Si además deseas guardar el archivo físico en <strong>Archivos (iPhone)</strong>, <strong>Descargas</strong> o <strong>Google Drive</strong>, elige una opción:
-                    </p>
+                    <p class="text-[11px] text-gray-400 leading-snug">${L.sheetDesc}</p>
                     <div class="space-y-2 pt-1">
                         <button type="button" id="sp-mobile-btn-share" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-colors">
-                            📤 Guardar en Archivos / Drive / Compartir
+                            ${L.btnShare}
                         </button>
                         <button type="button" id="sp-mobile-btn-dl" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-colors">
-                            ⬇️ Descargar Archivo (.spine) al Teléfono
+                            ${L.btnDl}
                         </button>
                         <button type="button" id="sp-mobile-btn-done" class="w-full bg-gray-800 hover:bg-gray-700 text-gray-200 font-semibold py-2 px-3 rounded-lg text-xs transition-colors">
-                            Listo (Solo mantener en Bóveda Local)
+                            ${L.btnDone}
                         </button>
                     </div>
                 </div>
@@ -375,6 +401,7 @@
 
         async function openMobileVaultModal() {
             closeAllMobileVaultModals();
+            const L = t();
             let items = [];
             try {
                 items = await listMobileVault();
@@ -388,10 +415,7 @@
             overlay.className = 'fixed inset-0 bg-black/85 flex items-center justify-center p-4 backdrop-blur-sm';
 
             const listHtml = items.length === 0
-                ? `<div class="bg-gray-800/60 border border-gray-700 rounded-lg p-4 text-center text-gray-400 text-[11px]">
-                        Todavía no hay estudios guardados en la memoria local de este dispositivo.<br><br>
-                        Toca <strong>💾 Descargar Estudio Editable (.spine)</strong> en tu celular para guardarlo aquí automáticamente.
-                   </div>`
+                ? `<div class="bg-gray-800/60 border border-gray-700 rounded-lg p-4 text-center text-gray-400 text-[11px]">${L.vaultEmpty}</div>`
                 : items.map(item => `
                     <div class="bg-gray-800/80 border border-gray-700 rounded-lg p-2.5 flex flex-col gap-2">
                         <div class="flex justify-between items-start gap-2">
@@ -401,9 +425,9 @@
                             </div>
                         </div>
                         <div class="grid grid-cols-3 gap-1.5">
-                            <button type="button" data-vault-open="${item.id}" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1.5 px-2 rounded text-[11px]">📂 Abrir</button>
-                            <button type="button" data-vault-share="${item.id}" class="bg-purple-600 hover:bg-purple-500 text-white font-bold py-1.5 px-2 rounded text-[11px]">📤 Archivo</button>
-                            <button type="button" data-vault-del="${item.id}" class="bg-red-900/70 hover:bg-red-700 text-red-200 font-bold py-1.5 px-2 rounded text-[11px]">🗑️ Borrar</button>
+                            <button type="button" data-vault-open="${item.id}" class="bg-sky-600 hover:bg-sky-500 text-white font-bold py-1.5 px-2 rounded text-[11px]">${L.btnOpen}</button>
+                            <button type="button" data-vault-share="${item.id}" class="bg-purple-600 hover:bg-purple-500 text-white font-bold py-1.5 px-2 rounded text-[11px]">${L.btnFile}</button>
+                            <button type="button" data-vault-del="${item.id}" class="bg-red-900/70 hover:bg-red-700 text-red-200 font-bold py-1.5 px-2 rounded text-[11px]">${L.btnDel}</button>
                         </div>
                     </div>
                 `).join('');
@@ -411,15 +435,15 @@
             overlay.innerHTML = `
                 <div class="bg-gray-900 border border-sky-500 rounded-xl max-w-md w-full max-h-[85vh] flex flex-col text-xs text-gray-200 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
                     <div class="flex justify-between items-center bg-gray-950 px-4 py-3 border-b border-gray-800">
-                        <span class="text-sky-400 font-bold text-sm">📱 Estudios Guardados en el Dispositivo</span>
+                        <span class="text-sky-400 font-bold text-sm">${L.vaultTitle}</span>
                         <button type="button" id="sp-vault-close-x" class="text-gray-400 hover:text-white bg-gray-800 rounded px-2.5 py-1 font-bold">&times;</button>
                     </div>
                     <div class="p-3.5 overflow-y-auto space-y-2.5 flex-1">
                         ${listHtml}
                     </div>
                     <div class="bg-gray-950 px-4 py-2.5 border-t border-gray-800 flex justify-between items-center">
-                        <span class="text-[10px] text-gray-400">100% local en tu dispositivo (privado)</span>
-                        <button type="button" id="sp-vault-close-btn" class="bg-gray-800 hover:bg-gray-700 text-white font-bold px-3.5 py-1.5 rounded text-xs">Cerrar</button>
+                        <span class="text-[10px] text-gray-400">${L.vaultFoot}</span>
+                        <button type="button" id="sp-vault-close-btn" class="bg-gray-800 hover:bg-gray-700 text-white font-bold px-3.5 py-1.5 rounded text-xs">${L.btnClose}</button>
                     </div>
                 </div>
             `;
@@ -454,16 +478,15 @@
             });
         }
 
-        // --------------------------------------------------------------------
-        // 6. INYECTAR BOTÓN DE BÓVEDA DENTRO DEL MODAL "GUARDAR Y EXPORTAR"
-        // --------------------------------------------------------------------
         async function updateVaultBadgeCount() {
             const btn = document.getElementById('sp-mobile-vault-trigger');
             if (!btn) return;
             try {
                 const items = await listMobileVault();
-                btn.innerText = `📱 Estudios en Memoria del Celular (${items.length})`;
-            } catch (e) {}
+                btn.innerText = t().vaultBtn(items.length);
+            } catch (e) {
+                btn.innerText = t().vaultBtnInit;
+            }
         }
 
         function injectMobileVaultButtonInExportModal() {
@@ -473,14 +496,14 @@
                 return;
             }
 
-            const openBtn = findModalButtonByText(['abrir estudio guardado', 'open saved', '.spine']);
+            const openBtn = findModalButtonByText(['abrir estudio guardado', 'open saved', 'load study', '.spine']);
             if (!openBtn || !openBtn.parentNode) return;
 
             const vaultBtn = document.createElement('button');
             vaultBtn.id = 'sp-mobile-vault-trigger';
             vaultBtn.type = 'button';
             vaultBtn.className = 'w-full mt-2 bg-indigo-600/90 hover:bg-indigo-500 text-white font-bold py-2.5 px-3 rounded-lg text-xs transition-colors border border-indigo-400/50 flex items-center justify-center gap-1.5';
-            vaultBtn.innerText = '📱 Estudios en Memoria del Celular';
+            vaultBtn.innerText = t().vaultBtnInit;
             vaultBtn.addEventListener('click', function(e) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -495,11 +518,17 @@
             setTimeout(injectMobileVaultButtonInExportModal, 120);
         });
 
+        document.addEventListener('change', function(e) {
+            if (e.target && e.target.tagName === 'SELECT') {
+                setTimeout(updateVaultBadgeCount, 60);
+            }
+        });
+
         window.addEventListener('load', function() {
             tagProjectInputs();
             injectMobileVaultButtonInExportModal();
         });
     } catch (err) {
-        console.warn('Módulo guardado móvil:', err);
+        console.warn('Módulo guardado móvil V2:', err);
     }
 })();
