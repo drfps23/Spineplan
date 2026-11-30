@@ -1,21 +1,31 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE (barra_movil.js): BARRAS DE ICONOS DESLIZABLES EN CELULAR
-// 100% aislado: En PC no altera nada. En móvil convierte las barras en carrusel táctil
+// MÓDULO INDEPENDIENTE V2 (barra_movil.js): SOLO FILA DE ICONOS DESLIZABLE EN MÓVIL
+// - No toca nada fuera del <header>
+// - No fuerza display sobre cajas ocultas (jamás destapa cuadros en el lienzo)
+// - Mantiene el logo/título de SpinePlan fijo arriba y desliza solo los iconos
 // ============================================================================
 
 (function() {
     try {
-        const STYLE_ID = 'sp-mobile-scroll-bar-styles';
+        const STYLE_ID = 'sp-mobile-header-icons-v2';
 
-        function injectMobileScrollCSS() {
+        function injectCSS() {
             if (document.getElementById(STYLE_ID)) return;
-
             const style = document.createElement('style');
             style.id = STYLE_ID;
             style.textContent = `
                 @media (max-width: 900px) {
-                    .sp-mobile-scroll-bar {
-                        display: flex !important;
+                    header.sp-header-mobile-clean {
+                        flex-direction: column !important;
+                        align-items: stretch !important;
+                        height: auto !important;
+                        gap: 6px !important;
+                        padding-top: 6px !important;
+                        padding-bottom: 6px !important;
+                    }
+
+                    .sp-icon-strip-scroll:not(.hidden) {
+                        display: flex;
                         flex-direction: row !important;
                         flex-wrap: nowrap !important;
                         align-items: center !important;
@@ -27,151 +37,100 @@
                         scrollbar-width: none !important;
                         -ms-overflow-style: none !important;
                         gap: 6px !important;
-                        max-width: 100vw !important;
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        padding: 2px 4px !important;
                         box-sizing: border-box !important;
-                        scroll-behavior: smooth;
                     }
 
-                    .sp-mobile-scroll-bar::-webkit-scrollbar {
+                    .sp-icon-strip-scroll::-webkit-scrollbar {
                         display: none !important;
-                        width: 0 !important;
                         height: 0 !important;
                     }
 
-                    .sp-mobile-scroll-bar > * {
+                    .sp-icon-strip-scroll > *:not(.hidden) {
                         flex-shrink: 0 !important;
                         white-space: nowrap !important;
                     }
 
-                    .sp-mobile-scroll-bar-floating {
-                        max-width: calc(100vw - 16px) !important;
-                        padding-left: 8px !important;
-                        padding-right: 12px !important;
-                    }
-
-                    .sp-mobile-inner-nowrap {
-                        display: flex !important;
-                        flex-direction: row !important;
-                        flex-wrap: nowrap !important;
-                        align-items: center !important;
+                    .sp-icon-strip-scroll button,
+                    .sp-icon-strip-scroll select {
                         flex-shrink: 0 !important;
-                        gap: 6px !important;
-                    }
-
-                    .sp-mobile-inner-nowrap > * {
-                        flex-shrink: 0 !important;
-                        white-space: nowrap !important;
+                        width: auto !important;
+                        min-width: auto !important;
                     }
                 }
             `;
             document.head.appendChild(style);
         }
 
-        function isExcludedElement(el) {
-            if (!el || el.nodeType !== 1) return true;
-            if (el.closest('aside, form, [id*="modal"], [id*="overlay"], [id*="sheet"], [id*="dialog"]')) {
-                return true;
-            }
-            if (el.querySelector('input[type="password"]')) {
-                return true;
-            }
+        function isVisibleElement(el) {
+            if (!el || el.nodeType !== 1) return false;
+            if (el.classList.contains('hidden')) return false;
             const cs = window.getComputedStyle(el);
-            const rect = el.getBoundingClientRect();
-            // Evitar tocar fondos oscuros o contenedores que cubren gran parte de la pantalla
-            if (cs.position === 'fixed' && rect.height > window.innerHeight * 0.35) {
-                return true;
-            }
-            return false;
+            if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+            if (cs.position === 'fixed' || cs.position === 'absolute') return false;
+            return true;
         }
 
-        function enhanceMobileToolbars() {
-            // 1. Procesar el <header> principal
-            const headers = document.querySelectorAll('header');
-            headers.forEach(header => {
-                if (isExcludedElement(header)) return;
-                const cs = window.getComputedStyle(header);
-                const directChildDivs = Array.from(header.children).filter(c => c.tagName === 'DIV');
-                const directButtons = Array.from(header.children).filter(c => c.tagName === 'BUTTON' || c.tagName === 'SELECT');
+        function isBrandBlock(el) {
+            if (!el) return false;
+            if (el.querySelector('img, h1')) return true;
+            const txt = (el.innerText || '').toLowerCase();
+            return txt.includes('spineplan') && el.querySelectorAll('button').length <= 1;
+        }
 
-                if (cs.flexDirection === 'column' && directChildDivs.length >= 2) {
-                    // Header de varias filas: hacer cada fila con botones deslizable
-                    directChildDivs.forEach(row => {
-                        const controls = row.querySelectorAll('button, select');
-                        if (controls.length >= 2) {
-                            row.classList.add('sp-mobile-scroll-bar');
-                            Array.from(row.children).forEach(sub => {
-                                if (sub.tagName === 'DIV' && sub.querySelectorAll('button, select').length >= 2) {
-                                    sub.classList.add('sp-mobile-inner-nowrap');
-                                }
-                            });
+        function setupHeaderIconStrip() {
+            const header = document.querySelector('header');
+            if (!header) return;
+
+            const children = Array.from(header.children).filter(isVisibleElement);
+            let foundIconStrip = false;
+
+            children.forEach(child => {
+                // Dejar intacto el bloque del logo y nombre SpinePlan
+                if (isBrandBlock(child)) return;
+
+                // Ignorar cualquier caja con campos de texto visibles
+                const hasVisibleTextInput = Array.from(
+                    child.querySelectorAll('input[type="text"], input[type="password"], textarea')
+                ).some(isVisibleElement);
+                if (hasVisibleTextInput) return;
+
+                const visibleControls = Array.from(child.querySelectorAll('button, select')).filter(isVisibleElement);
+                if (visibleControls.length >= 3) {
+                    child.classList.add('sp-icon-strip-scroll');
+                    Array.from(child.children).forEach(sub => {
+                        if (isVisibleElement(sub) && sub.tagName === 'DIV') {
+                            sub.style.flexShrink = '0';
+                            sub.style.flexWrap = 'nowrap';
                         }
                     });
-                } else {
-                    // Header en una sola fila (o con wrap): hacer todo el header deslizable
-                    if (directButtons.length >= 2 || header.querySelectorAll('button, select').length >= 3) {
-                        header.classList.add('sp-mobile-scroll-bar');
-                        directChildDivs.forEach(group => {
-                            if (group.querySelectorAll('button, select').length >= 2) {
-                                group.classList.add('sp-mobile-inner-nowrap');
-                                Array.from(group.children).forEach(nested => {
-                                    if (nested.tagName === 'DIV' && nested.querySelectorAll('button, select').length >= 2) {
-                                        nested.classList.add('sp-mobile-inner-nowrap');
-                                    }
-                                });
-                            }
-                        });
-                    }
+                    foundIconStrip = true;
                 }
             });
 
-            // 2. Procesar barras de iconos secundarias o flotantes (ej. barra superior/inferior de visor_ui.js)
-            const candidates = document.querySelectorAll('div, nav, footer');
-            candidates.forEach(el => {
-                if (isExcludedElement(el)) return;
-                if (el.closest('header')) return;
-                if (el.classList.contains('sp-mobile-scroll-bar')) return;
-
-                const directControls = Array.from(el.children).filter(c =>
-                    c.tagName === 'BUTTON' || c.tagName === 'SELECT' || c.tagName === 'LABEL'
-                );
-
-                // Solo aplicar a barras horizontales reales con al menos 4 botones directos
-                if (directControls.length >= 4) {
-                    const cs = window.getComputedStyle(el);
-                    if (cs.display === 'grid') return;
-                    const rect = el.getBoundingClientRect();
-                    if (rect.height > 150) return;
-
-                    el.classList.add('sp-mobile-scroll-bar');
-                    if (cs.position === 'fixed' || cs.position === 'absolute') {
-                        el.classList.add('sp-mobile-scroll-bar-floating');
-                    }
-                }
-            });
+            if (foundIconStrip) {
+                header.classList.add('sp-header-mobile-clean');
+            }
         }
 
-        function initMobileBars() {
-            injectMobileScrollCSS();
-            enhanceMobileToolbars();
+        function init() {
+            injectCSS();
+            setupHeaderIconStrip();
         }
 
         if (document.readyState === 'loading') {
-            window.addEventListener('DOMContentLoaded', initMobileBars);
+            document.addEventListener('DOMContentLoaded', init);
         } else {
-            initMobileBars();
+            init();
         }
 
         window.addEventListener('load', function() {
-            initMobileBars();
-            // Re-verificar tras inyección tardía de botones (ej. ⚖️ y ❓)
-            setTimeout(enhanceMobileToolbars, 400);
-            setTimeout(enhanceMobileToolbars, 1200);
-        });
-
-        window.addEventListener('resize', function() {
-            setTimeout(enhanceMobileToolbars, 150);
+            init();
+            setTimeout(setupHeaderIconStrip, 500);
         });
     } catch (err) {
-        console.warn('Módulo barra móvil:', err);
+        console.warn('barra_movil V2:', err);
     }
 })();
