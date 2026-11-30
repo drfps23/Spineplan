@@ -1,5 +1,6 @@
 // ============================================================================
-// MÓDULO COMPACTO V6 (casa_comercial.js): PEDIDO CASA COMERCIAL (📦) ES / EN
+// MÓDULO COMPACTO V7 (casa_comercial.js): PEDIDO CASA COMERCIAL (📦) ES / EN
+// Posición corregida: nunca toca la fila del logo; se ubica junto a Informes/Exportar
 // ============================================================================
 (function() {
     try {
@@ -121,7 +122,7 @@
 
         function hookLang() {
             try {
-                if (typeof window.setLanguage === 'function' && !window.setLanguage.__spV6) {
+                if (typeof window.setLanguage === 'function' && !window.setLanguage.__spV7) {
                     const orig = window.setLanguage;
                     const wrap = function(lang) {
                         const r = orig.apply(this, arguments);
@@ -129,7 +130,7 @@
                         document.dispatchEvent(new CustomEvent('sp-lang-sync'));
                         return r;
                     };
-                    wrap.__spV6 = true;
+                    wrap.__spV7 = true;
                     window.setLanguage = wrap;
                 }
             } catch (e) {}
@@ -155,7 +156,7 @@
         }
 
         function esc(s) {
-            return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+            return String(s || '').replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"');
         }
 
         function val(id) {
@@ -207,7 +208,7 @@
             modal.className = (wasOpen ? '' : 'hidden ') + 'fixed inset-0 bg-black/85 flex items-center justify-center p-2.5 sm:p-4 backdrop-blur-sm';
             modal.innerHTML =
                 '<div class="bg-gray-900 border-2 border-amber-500/80 rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-xs text-gray-200" onclick="event.stopPropagation()">' +
-                '<div class="flex justify-between items-center bg-gray-950 px-4 py-3 border-b border-gray-800 shrink-0"><div class="flex items-center space-x-2"><span class="text-base">📦</span><div><h3 class="text-amber-400 font-bold text-sm">' + esc(L.title) + '</h3><p class="text-[10px] text-gray-400">' + esc(L.sub) + '</p></div></div><button type="button" id="cc-x" class="text-gray-300 bg-gray-800 rounded px-2.5 py-1 font-bold">&times;</button></div>' +
+                '<div class="flex justify-between items-center bg-gray-950 px-4 py-3 border-b border-gray-800 shrink-0"><div class="flex items-center space-x-2"><span class="text-base">📦</span><div><h3 class="text-amber-400 font-bold text-sm">' + esc(L.title) + '</h3><p class="text-[10px] text-gray-400">' + esc(L.sub) + '</p></div></div><button type="button" id="cc-x" class="text-gray-300 bg-gray-800 rounded px-2.5 py-1 font-bold">×</button></div>' +
                 '<div class="p-3.5 overflow-y-auto space-y-3 flex-1">' +
                 '<div class="space-y-1.5"><div class="flex justify-between items-center"><span class="text-[10px] font-bold uppercase text-amber-400">' + esc(L.presets) + '</span><button type="button" id="cc-clr" class="text-[10px] text-gray-400 underline">' + esc(L.clear) + '</button></div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">' + pBtns + '</div></div>' +
                 '<div class="bg-gray-800/60 border border-gray-700 rounded-lg p-3 space-y-2"><div class="text-xs font-bold text-amber-400">' + esc(L.data) + '</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + fieldsHtml + '</div></div>' +
@@ -326,29 +327,87 @@
             if (m) m.classList.remove('hidden');
         };
 
+        // Ubicar estrictamente la fila de iconos (NUNCA la fila del logo/menú ≡)
+        function findToolbarRow(header) {
+            const strip = header.querySelector('.sp-icon-strip-scroll');
+            if (strip) return strip;
+
+            const legal = document.getElementById('btn-top-legal');
+            if (legal && header.contains(legal)) {
+                let p = legal.parentNode;
+                while (p && p.parentNode && p.parentNode !== header) p = p.parentNode;
+                return p || legal.parentNode;
+            }
+
+            const compareBtn = Array.from(header.querySelectorAll('button')).find(function(b) {
+                const txt = (b.textContent || '').toLowerCase();
+                return txt.indexOf('compare') !== -1 || txt.indexOf('comparar') !== -1;
+            });
+            if (compareBtn) {
+                let p = compareBtn.parentNode;
+                while (p && p.parentNode && p.parentNode !== header) p = p.parentNode;
+                return p || compareBtn.parentNode;
+            }
+            return null;
+        }
+
+        // Ubicar el botón de Informes / Guardar y Exportar dentro de la fila de herramientas
+        function findReportButton(toolbar) {
+            const btns = Array.from(toolbar.querySelectorAll('button')).filter(function(b) {
+                return b.id !== 'btn-top-commercial' && b.id !== 'btn-top-legal' && b.id !== 'btn-top-help';
+            });
+
+            // 1. Botón de Informe / Reporte / PDF
+            let target = btns.find(function(b) {
+                const meta = [b.id, b.title, b.getAttribute('onclick'), b.getAttribute('aria-label'), b.textContent].join(' ').toLowerCase();
+                return meta.indexOf('report') !== -1 || meta.indexOf('informe') !== -1 || meta.indexOf('pdf') !== -1;
+            });
+            if (target) return target;
+
+            // 2. Botón de Guardar / Exportar
+            target = btns.find(function(b) {
+                const meta = [b.id, b.title, b.getAttribute('onclick'), b.getAttribute('aria-label'), b.textContent].join(' ').toLowerCase();
+                return meta.indexOf('export') !== -1 || meta.indexOf('guardar') !== -1 || meta.indexOf('save') !== -1;
+            });
+            if (target) return target;
+
+            // 3. Botón verde de exportación en la barra (excluyendo Pre-Op / Post-Op)
+            target = btns.find(function(b) {
+                const txt = (b.textContent || '').toLowerCase();
+                if (txt.indexOf('pre-op') !== -1 || txt.indexOf('post-op') !== -1) return false;
+                const cls = (b.className || '').toLowerCase();
+                return cls.indexOf('emerald') !== -1 || cls.indexOf('green') !== -1;
+            });
+            if (target) return target;
+
+            return btns.length ? btns[btns.length - 1] : null;
+        }
+
         function injectButtons() {
             hookLang();
             const L = UI[getLang()];
             const header = document.querySelector('header');
             if (header) {
-                let btn = document.getElementById('btn-top-commercial');
-                if (!btn) {
-                    btn = document.createElement('button');
-                    btn.id = 'btn-top-commercial';
-                    btn.type = 'button';
-                    btn.innerHTML = '📦';
-                    btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;background:rgba(245,158,11,0.32);color:#fcd34d;border:1px solid #f59e0b;padding:4px 8px;border-radius:6px;font-size:13px;font-weight:700;line-height:1;cursor:pointer';
-                    btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); window.openCommercialOrderModal(); };
-                }
-                btn.title = L.btnTitle;
-                if (!header.contains(btn)) {
-                    const strip = header.querySelector('.sp-icon-strip-scroll');
-                    if (strip) {
-                        strip.insertBefore(btn, strip.firstChild);
-                    } else {
-                        const firstBtn = header.querySelector('button');
-                        if (firstBtn && firstBtn.parentNode) firstBtn.parentNode.insertBefore(btn, firstBtn);
-                        else header.appendChild(btn);
+                const toolbar = findToolbarRow(header);
+                if (toolbar) {
+                    let btn = document.getElementById('btn-top-commercial');
+                    if (!btn) {
+                        btn = document.createElement('button');
+                        btn.id = 'btn-top-commercial';
+                        btn.type = 'button';
+                        btn.innerHTML = '📦';
+                        btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;background:rgba(245,158,11,0.28);color:#fcd34d;border:1px solid rgba(245,158,11,0.75);padding:5px 10px;border-radius:6px;font-size:13px;font-weight:700;line-height:1;cursor:pointer';
+                        btn.onclick = function(e) { e.preventDefault(); e.stopPropagation(); window.openCommercialOrderModal(); };
+                    }
+                    btn.title = L.btnTitle;
+
+                    const reportBtn = findReportButton(toolbar);
+                    if (reportBtn && reportBtn.parentNode) {
+                        if (btn.parentNode !== reportBtn.parentNode || btn.previousElementSibling !== reportBtn) {
+                            reportBtn.parentNode.insertBefore(btn, reportBtn.nextSibling);
+                        }
+                    } else if (btn.parentNode !== toolbar) {
+                        toolbar.appendChild(btn);
                     }
                 }
             }
@@ -382,6 +441,6 @@
         window.addEventListener('load', function() { injectButtons(); setTimeout(injectButtons, 500); setTimeout(injectButtons, 1500); });
         injectButtons();
     } catch (err) {
-        console.error('casa_comercial V6:', err);
+        console.error('casa_comercial V7:', err);
     }
 })();
