@@ -1,6 +1,7 @@
 // ============================================================================
-// ACTUALIZACIÓN 4 V4 (reporte_pdf.js): GENERADOR DE REPORTE QUIRÚRGICO EN PDF
-// Captura en tiempo real de la Ficha del Paciente (Nombre, Cédula/ID y Edad)
+// ACTUALIZACIÓN 4 V5 (reporte_pdf.js): GENERADOR DE REPORTE QUIRÚRGICO EN PDF
+// - Separación estricta BASE (Pre-Op) vs LOGRADO (Post-Op medido)
+// - Captura en tiempo real de Ficha del Paciente (Nombre, Cédula/ID y Edad)
 // ============================================================================
 
 (function() {
@@ -29,7 +30,6 @@
 
     // 1. LOCALIZAR EL MODAL DEL PACIENTE Y EXTRAER SUS CASILLAS CON PRECISIÓN
     function getPatientModalElement() {
-        // Intentar obtener el ID exacto leyendo la función openPatientModal de index.html
         if (typeof openPatientModal === 'function') {
             const fnStr = openPatientModal.toString();
             const match = fnStr.match(/getElementById\(['"]([^'"]+)['"]\)/);
@@ -60,13 +60,13 @@
             if (modalInputs.length > 0) return modalInputs;
         }
 
-        // Respaldo: buscar todos los inputs de texto/número del documento que no sean de herramientas
         return Array.from(document.querySelectorAll('input')).filter(el =>
             !excludedIds.has(el.id) &&
             !el.id.startsWith('pdf-') &&
             !el.id.startsWith('sw-') &&
             !el.id.startsWith('sl-') &&
             !el.id.startsWith('imp-') &&
+            !el.id.startsWith('cc-') &&
             el.type !== 'file' && el.type !== 'range' && el.type !== 'checkbox' && el.type !== 'hidden'
         );
     }
@@ -74,8 +74,12 @@
     function scanAndClassifyPatientInputs() {
         let name = '', id = '', age = '';
 
-        // A. Revisar objeto global si existe en index.html
-        const globalCandidates = [window.patientData, window.patientInfo, window.patient, (typeof stageData !== 'undefined' && stageData[currentStage]?.patient)];
+        const globalCandidates = [
+            window.patientData,
+            window.patientInfo,
+            window.patient,
+            (typeof stageData !== 'undefined' && stageData[currentStage]?.patient)
+        ];
         for (const obj of globalCandidates) {
             if (obj && typeof obj === 'object') {
                 if (!name) name = (obj.name || obj.nombre || obj.patientName || '').toString().trim();
@@ -84,7 +88,6 @@
             }
         }
 
-        // B. Escanear los inputs reales de la ficha del paciente
         const inputs = getPatientInputsList();
         const unassignedValues = [];
 
@@ -108,19 +111,13 @@
             }
         });
 
-        // C. Si alguna casilla tenía un nombre genérico, clasificar los valores restantes inteligentemente
         unassignedValues.forEach(v => {
             const cleanNum = v.replace(/\D/g, '');
-            // Si es un número corto (1 a 119), es la Edad
             if (!age && /^\d{1,3}(\s*(años|ans|yrs|y))?$/i.test(v) && Number(cleanNum) > 0 && Number(cleanNum) < 120) {
                 age = v;
-            }
-            // Si tiene muchos dígitos (ej. cédula/ID) o mezcla letras y números
-            else if (!id && cleanNum.length >= 4) {
+            } else if (!id && cleanNum.length >= 4) {
                 id = v;
-            }
-            // Si son palabras/letras, es el Nombre
-            else if (!name && /[a-zA-ZáéíóúÁÉÍÓÚñÑ]{2,}/.test(v)) {
+            } else if (!name && /[a-zA-ZáéíóúÁÉÍÓÚñÑ]{2,}/.test(v)) {
                 name = v;
             } else if (!name) {
                 name = v;
@@ -131,7 +128,6 @@
             }
         });
 
-        // D. Revisar elementos de texto visibles en pantalla (#display-name, etc.) por si los inputs fueron limpiados
         const tryTextEl = (ids) => {
             for (const i of ids) {
                 const el = document.getElementById(i);
@@ -146,7 +142,6 @@
         if (!id)   id   = tryTextEl(['display-id', 'pat-display-id', 'patient-id-display', 'header-patient-id']);
         if (!age)  age  = tryTextEl(['display-age', 'pat-display-age', 'patient-age-display', 'header-patient-age']);
 
-        // Actualizar caché en memoria sin borrar datos ya capturados si un input se vació al cerrar
         if (name) window._spPatientCache.name = name;
         if (id)   window._spPatientCache.id   = id;
         if (age)  window._spPatientCache.age  = age;
@@ -158,9 +153,8 @@
         };
     }
 
-    // Escuchar en tiempo real cualquier escritura o guardado en la ficha del paciente
     document.addEventListener('input', function(e) {
-        if (e.target && e.target.tagName === 'INPUT' && !e.target.id.startsWith('pdf-')) {
+        if (e.target && e.target.tagName === 'INPUT' && !e.target.id.startsWith('pdf-') && !e.target.id.startsWith('cc-')) {
             scanAndClassifyPatientInputs();
         }
     }, true);
@@ -173,15 +167,20 @@
 
     // 2. AGREGAR BOTÓN 📄 EN LA BARRA SUPERIOR Y DENTRO DEL MODAL DE GUARDADO
     function injectPdfButtons() {
-        const btnSave = document.querySelector('button[onclick="openSaveModal()"]');
-        if (btnSave && !document.getElementById('btn-top-pdf')) {
-            const btnPdf = document.createElement('button');
-            btnPdf.id = 'btn-top-pdf';
-            btnPdf.innerHTML = '📄';
-            btnPdf.title = currentLang === 'es' ? 'Reporte Quirúrgico en PDF' : 'Surgical PDF Report';
-            btnPdf.className = "bg-emerald-600/30 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/60 px-2.5 py-1.5 rounded text-sm font-bold transition-colors flex items-center justify-center shadow-sm";
-            btnPdf.onclick = openPdfReportModal;
-            btnSave.parentNode.insertBefore(btnPdf, btnSave.nextSibling);
+        const existingTopBtn = document.getElementById('btn-top-pdf');
+        if (existingTopBtn) {
+            existingTopBtn.title = currentLang === 'es' ? 'Reporte Quirúrgico en PDF' : 'Surgical PDF Report';
+        } else {
+            const btnSave = document.querySelector('button[onclick="openSaveModal()"]');
+            if (btnSave) {
+                const btnPdf = document.createElement('button');
+                btnPdf.id = 'btn-top-pdf';
+                btnPdf.innerHTML = '📄';
+                btnPdf.title = currentLang === 'es' ? 'Reporte Quirúrgico en PDF' : 'Surgical PDF Report';
+                btnPdf.className = "bg-emerald-600/30 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/60 px-2.5 py-1.5 rounded text-sm font-bold transition-colors flex items-center justify-center shadow-sm";
+                btnPdf.onclick = openPdfReportModal;
+                btnSave.parentNode.insertBefore(btnPdf, btnSave.nextSibling);
+            }
         }
 
         const saveModal = document.getElementById('save-modal');
@@ -207,7 +206,7 @@
         <div class="bg-gray-900 border border-emerald-500 rounded-xl max-w-md w-full p-5 shadow-2xl space-y-3 text-xs text-gray-200">
             <div class="flex justify-between items-center border-b border-gray-700 pb-2.5">
                 <h3 class="text-emerald-400 font-bold text-sm" data-i18n="pdf_modal_title">📄 Generar Reporte de Planificación Quirúrgica (PDF)</h3>
-                <button onclick="document.getElementById('pdf-report-modal').classList.add('hidden')" class="text-gray-400 hover:text-white bg-gray-800 px-2 py-0.5 rounded">&times;</button>
+                <button onclick="document.getElementById('pdf-report-modal').classList.add('hidden')" class="text-gray-400 hover:text-white bg-gray-800 px-2 py-0.5 rounded">×</button>
             </div>
             <div class="space-y-2.5">
                 <div class="bg-gray-800/60 border border-gray-700 rounded-lg p-2.5">
@@ -238,7 +237,7 @@
 
     window.openPdfReportModal = function() {
         if (!bgImage && !stageData.pre.bgImage && !stageData.post.bgImage) {
-            updateStatus("⚠️ Load and measure an X-Ray first.", true);
+            updateStatus(currentLang === 'es' ? "⚠️ Carga y mide una radiografía primero." : "⚠️ Load and measure an X-Ray first.", true);
             return;
         }
         const pInfo = scanAndClassifyPatientInputs();
@@ -285,21 +284,79 @@
         const isEs = (currentLang === 'es');
         const dateStr = new Date().toLocaleDateString(isEs ? 'es-DO' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 
-        const baseRes = (window.ostSimActive && window._preOstBaseResults) ? window._preOstBaseResults : (stageData.pre.results && Object.keys(stageData.pre.results).length ? stageData.pre.results : window.currentResults);
-        const postRes = stageData.post.bgImage ? stageData.post.results : window.currentResults;
+        // Detección real de radiografías y mediciones por fase (Pre-Op vs Post-Op)
+        const hasPreImg  = (currentStage === 'pre'  && !!bgImage) || !!(stageData && stageData.pre  && stageData.pre.bgImage);
+        const hasPostImg = (currentStage === 'post' && !!bgImage) || !!(stageData && stageData.post && stageData.post.bgImage);
+
+        const preMeas = (currentStage === 'pre')
+            ? (Array.isArray(measurements) ? measurements : [])
+            : ((stageData && stageData.pre && Array.isArray(stageData.pre.measurements)) ? stageData.pre.measurements : []);
+        const postMeas = (currentStage === 'post')
+            ? (Array.isArray(measurements) ? measurements : [])
+            : ((stageData && stageData.post && Array.isArray(stageData.post.measurements)) ? stageData.post.measurements : []);
+
+        // BASE = únicamente mediciones Pre-Op
+        let baseRes = {};
+        if (hasPreImg) {
+            if (currentStage === 'pre') {
+                if (window.ostSimActive && window._preOstBaseResults) {
+                    baseRes = window._preOstBaseResults;
+                } else if (preMeas.length > 0 && window.currentResults && Object.keys(window.currentResults).length) {
+                    baseRes = window.currentResults;
+                } else if (preMeas.length > 0 && stageData && stageData.pre && stageData.pre.results) {
+                    baseRes = stageData.pre.results;
+                }
+            } else if (stageData && stageData.pre && stageData.pre.results) {
+                baseRes = stageData.pre.results;
+            }
+        }
+
+        // LOGRADO = únicamente mediciones Post-Op (vacío si solo hay Pre-Op)
+        let postRes = {};
+        let achievedHeader = isEs ? 'Logrado' : 'Achieved';
+        if (hasPostImg) {
+            if (currentStage === 'post') {
+                if (postMeas.length > 0 && window.currentResults && Object.keys(window.currentResults).length) {
+                    postRes = window.currentResults;
+                } else if (postMeas.length > 0 && stageData && stageData.post && stageData.post.results) {
+                    postRes = stageData.post.results;
+                }
+            } else if (postMeas.length > 0 && stageData && stageData.post && stageData.post.results) {
+                postRes = stageData.post.results;
+            }
+        } else if (window.ostSimActive && window._preOstBaseResults) {
+            postRes = window.currentResults || {};
+            achievedHeader = isEs ? 'Simulado' : 'Simulated';
+        }
+
         const pi = baseRes['PI'] !== undefined ? baseRes['PI'] : postRes['PI'];
+        const idealPI = pi !== undefined ? `${fmtInt(pi)}°` : '-';
         const idealLL = pi !== undefined ? Math.round(pi * 0.6 + 30) + '°' : '-';
         const idealPA = pi !== undefined ? Math.round(pi * 0.5 - 19) + '°' : '-';
         const idealGT = pi !== undefined ? Math.round(pi * 0.48 - 15) + '°' : '-';
-        const fv = (obj, k, u = '°') => (obj && obj[k] !== undefined) ? `${fmtInt(obj[k])}${u}` : '-';
 
-        const osts = measurements.filter(m => m.type === 'osteotomy' && m.points && m.points.length === 3);
+        const fv = (obj, k, u = '°') => (obj && obj[k] !== undefined) ? `${fmtInt(obj[k])}${u}` : '-';
+        const fvPair = (obj, k1, k2, u = '°') => {
+            if (!obj || (obj[k1] === undefined && obj[k2] === undefined)) return '-';
+            return `${fv(obj, k1, u)} / ${fv(obj, k2, u)}`;
+        };
+
+        const baseMismatch = (baseRes['T4-PA'] !== undefined && baseRes['L1-PA'] !== undefined)
+            ? `${fmtInt(baseRes['T4-PA'] - baseRes['L1-PA'])}°`
+            : '-';
+        const postMismatch = (postRes['T4-PA'] !== undefined && postRes['L1-PA'] !== undefined)
+            ? `${fmtInt(postRes['T4-PA'] - postRes['L1-PA'])}°`
+            : '-';
+
+        const osts = preMeas.filter(m => m.type === 'osteotomy' && m.points && m.points.length === 3);
         const totalOstDeg = osts.reduce((acc, o) => acc + (typeof computeOsteotomyGeometry === 'function' ? Math.round(computeOsteotomyGeometry(o, true).deg) : 0), 0);
         const ostSummary = osts.length > 0
             ? `${osts.length} ${isEs ? 'corte(s)' : 'cut(s)'} (Σα = ${totalOstDeg}° | ${osts.map(o => `${o.title}: ${Math.round(computeOsteotomyGeometry(o, true).deg)}°`).join(', ')})`
             : (isEs ? 'Sin osteotomías registradas' : 'No osteotomies recorded');
 
-        const rods = measurements.filter(m => m.type === 'rod' && m.points && m.points.length >= 2);
+        const postRods = postMeas.filter(m => m.type === 'rod' && m.points && m.points.length >= 2);
+        const preRods  = preMeas.filter(m => m.type === 'rod' && m.points && m.points.length >= 2);
+        const rods = postRods.length > 0 ? postRods : preRods;
         const totalScrews = rods.reduce((acc, r) => acc + r.points.length, 0);
         const rodSummary = rods.length > 0
             ? `${rods.length} ${isEs ? 'barra(s)' : 'rod(s)'} | ${totalScrews} ${isEs ? 'tornillos transpediculares' : 'pedicle screws'}${window.coronalCorrPct > 0 ? ` | Reducción AP: ${window.coronalCorrPct}%` : ''}`
@@ -307,7 +364,18 @@
 
         const imgPre = captureStageDataURL('pre');
         const imgPost = captureStageDataURL('post');
-        const mainImg = (currentStage === 'post' && imgPost) ? imgPost : imgPre;
+        const mainImg = (currentStage === 'post' && imgPost) ? imgPost : (imgPre || imgPost);
+
+        let stageLabel = currentStage.toUpperCase();
+        if (hasPreImg && hasPostImg) {
+            stageLabel = 'PRE + POST';
+        } else if (window.ostSimActive && !hasPostImg) {
+            stageLabel = isEs ? 'Simulación Activa' : 'Simulation Active';
+        } else if (hasPreImg) {
+            stageLabel = 'PRE-OP';
+        } else if (hasPostImg) {
+            stageLabel = 'POST-OP';
+        }
 
         const win = window.open('', '_blank');
         if (!win) { alert('Please allow pop-ups to generate the PDF report.'); return; }
@@ -355,7 +423,7 @@
                 <div><strong>${isEs ? 'Paciente' : 'Patient'}:</strong> ${patName}</div>
                 <div><strong>ID / HC:</strong> ${patId}</div>
                 <div><strong>${isEs ? 'Edad' : 'Age'}:</strong> ${patAge}</div>
-                <div><strong>${isEs ? 'Estado' : 'Stage'}:</strong> ${window.ostSimActive ? (isEs ? 'Simulación Activa' : 'Simulation Active') : currentStage.toUpperCase()}</div>
+                <div><strong>${isEs ? 'Estado' : 'Stage'}:</strong> ${stageLabel}</div>
             </div>
             <div class="grid-main">
                 <div class="img-box">
@@ -365,18 +433,18 @@
                 </div>
                 <div>
                     <table>
-                        <thead><tr><th>${isEs ? 'Parámetro' : 'Parameter'}</th><th>Base</th><th>Ideal</th><th>${isEs ? 'Logrado' : 'Achieved'}</th></tr></thead>
+                        <thead><tr><th>${isEs ? 'Parámetro' : 'Parameter'}</th><th>Base</th><th>Ideal</th><th>${achievedHeader}</th></tr></thead>
                         <tbody>
-                            <tr><td><strong>PI</strong></td><td>${fv(baseRes,'PI')}</td><td>${fv(baseRes,'PI')}</td><td><strong>${fv(postRes,'PI')}</strong></td></tr>
-                            <tr><td><strong>PT / SS</strong></td><td>${fv(baseRes,'PT')} / ${fv(baseRes,'SS')}</td><td>-</td><td><strong>${fv(postRes,'PT')} / ${fv(postRes,'SS')}</strong></td></tr>
+                            <tr><td><strong>PI</strong></td><td>${fv(baseRes,'PI')}</td><td>${idealPI}</td><td><strong>${fv(postRes,'PI')}</strong></td></tr>
+                            <tr><td><strong>PT / SS</strong></td><td>${fvPair(baseRes,'PT','SS')}</td><td>-</td><td><strong>${fvPair(postRes,'PT','SS')}</strong></td></tr>
                             <tr><td><strong>L1-S1 (LL)</strong></td><td>${fv(baseRes,'L1-S1')}</td><td>${idealLL}</td><td><strong>${fv(postRes,'L1-S1')}</strong></td></tr>
                             <tr><td><strong>L4-S1</strong></td><td>${fv(baseRes,'L4-S1')}</td><td>35° - 40°</td><td><strong>${fv(postRes,'L4-S1')}</strong></td></tr>
                             <tr><td><strong>L1-PA</strong></td><td>${fv(baseRes,'L1-PA')}</td><td>${idealPA}</td><td><strong>${fv(postRes,'L1-PA')}</strong></td></tr>
                             <tr><td><strong>T4-PA</strong></td><td>${fv(baseRes,'T4-PA')}</td><td>${idealPA}</td><td><strong>${fv(postRes,'T4-PA')}</strong></td></tr>
-                            <tr><td><strong>Mismatch (T4-L1)</strong></td><td>${baseRes['T4-PA']!==undefined && baseRes['L1-PA']!==undefined ? fmtInt(baseRes['T4-PA']-baseRes['L1-PA'])+'°' : '-'}</td><td>&lt; 3°</td><td><strong>${postRes['T4-PA']!==undefined && postRes['L1-PA']!==undefined ? fmtInt(postRes['T4-PA']-postRes['L1-PA'])+'°' : '-'}</strong></td></tr>
+                            <tr><td><strong>Mismatch (T4-L1)</strong></td><td>${baseMismatch}</td><td>< 3°</td><td><strong>${postMismatch}</strong></td></tr>
                             <tr><td><strong>C2 Tilt</strong></td><td>${fv(baseRes,'C2 Tilt')}</td><td>1° / -3°</td><td><strong>${fv(postRes,'C2 Tilt')}</strong></td></tr>
                             <tr><td><strong>Global Tilt (GT)</strong></td><td>${fv(baseRes,'GT')}</td><td>${idealGT}</td><td><strong>${fv(postRes,'GT')}</strong></td></tr>
-                            <tr><td><strong>SVA / cSVA</strong></td><td>${fv(baseRes,'SVA','')} / ${fv(baseRes,'cSVA','')}</td><td>&lt; 4 cm</td><td><strong>${fv(postRes,'SVA','')} / ${fv(postRes,'cSVA','')}</strong></td></tr>
+                            <tr><td><strong>SVA / cSVA</strong></td><td>${fvPair(baseRes,'SVA','cSVA','')}</td><td>< 4 cm</td><td><strong>${fvPair(postRes,'SVA','cSVA','')}</strong></td></tr>
                         </tbody>
                     </table>
                     <div class="box-sec">
