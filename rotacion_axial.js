@@ -1,10 +1,12 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V2 (rotacion_axial.js): ROTACIÓN AXIAL VERTEBRAL (2D)
-// - Método geométrico Raimondi / Perdriolle + Clasificación Nash & Moe (0–IV)
-// - Selección manual e individual por vértebra (T1–L5) con 3 clics en vista AP
-// - NUEVO V2: Gráfica interactiva EN VIVO acoplada al lado de la radiografía
-//   (arrastrable, plegable, actualización instantánea al mover puntos + Pre/Post)
-// - Límites configurables (Desde / Hasta) + Exportación HD (.png) / Impresión PDF
+// MÓDULO INDEPENDIENTE V3 (rotacion_axial.js): ROTACIÓN AXIAL VERTEBRAL (2D)
+// - SIN CONFUSIÓN DE LADOS: Clics 1 y 2 en los 2 bordes del cuerpo en CUALQUIER orden
+//   (Izq→Der o Der→Izq) + Clic 3 en el pedículo más medial/visible.
+// - Auto-detección inteligente de lado de origen + botón individual ⇄ para Grado IV
+// - NUEVO V3: Columna Vertebral Rotacional Estética apilada (con curvatura coronal,
+//   desplazamiento real de pedículos, apófisis espinosa y sombreado 3D) sincronizada
+//   fila por fila junto a la gráfica de barras estilo EOS (-40° a +40°).
+// - Panel en vivo al lado de la radiografía + Comparativa AP Pre-Op vs Post-Op HD.
 // ============================================================================
 
 (function() {
@@ -27,12 +29,13 @@
             fromLevel: 'T1',
             toLevel: 'L5',
             onlyMeasuredInChart: false,
+            showSpineColumn: true,
             invertSign: false,
             showGuides: true,
             showLabels: true,
             livePanelOpen: false,
             livePanelCollapsed: false,
-            livePanelMode: 'auto', // 'auto' | 'pre' | 'post' | 'compare'
+            livePanelMode: 'auto', // 'auto' | 'compare'
             placing: false,
             tempPoints: [],
             hoverPt: null,
@@ -44,33 +47,33 @@
         if (typeof I18N !== 'undefined') {
             Object.assign(I18N.en, {
                 mod_7d_rot: "7D. Axial Rotation (Nash-Moe / Raimondi)",
-                rot_sub: "Individual Vertebra Measurement (AP • 3 Clicks)",
+                rot_sub: "Any Edge Order (L↔R) + Most Medial Pedicle",
                 rot_lvl_pick: "Vertebra to measure:",
                 rot_btn_start: "🌀 Measure Vertebra (3 Clicks)",
                 rot_btn_cancel: "❌ Cancel Placement",
-                rot_btn_chart: "📊 Live Rotation Chart (Next to X-Ray)",
+                rot_btn_chart: "📊 Spine & Rotation Chart (Next to X-Ray)",
                 rot_btn_export: "📸 Export / Print AP Comparison",
                 rot_lim_lbl: "Chart Limits:",
                 rot_guides: "Nash-Moe guides",
                 rot_labels: "Labels",
-                rot_invert: "⇄ Flip L/R",
+                rot_invert: "⇄ Flip Global L/R",
                 rot_clear: "Clear All",
-                rot_none: "Select a vertebra and tap 3 points: 1) Convex edge, 2) Concave edge, 3) Convex pedicle."
+                rot_none: "Mark both body borders (any order), then tap the pedicle moving toward the center."
             });
             Object.assign(I18N.es, {
                 mod_7d_rot: "7D. Rotación Axial (Nash-Moe / Raimondi)",
-                rot_sub: "Medición Individual por Vértebra (AP • 3 Clics)",
+                rot_sub: "Bordes en Cualquier Orden + Pedículo más Medial",
                 rot_lvl_pick: "Vértebra a medir:",
                 rot_btn_start: "🌀 Medir Vértebra (3 Clics)",
                 rot_btn_cancel: "❌ Cancelar Trazado",
-                rot_btn_chart: "📊 Gráfica de Rotación (Al lado de Rx)",
+                rot_btn_chart: "📊 Columna y Gráfica (Al lado de Rx)",
                 rot_btn_export: "📸 Exportar / Imprimir Comparativa AP",
                 rot_lim_lbl: "Límites de Gráfica:",
                 rot_guides: "Guías Nash-Moe",
                 rot_labels: "Etiquetas",
-                rot_invert: "⇄ Invertir Izq/Der",
+                rot_invert: "⇄ Invertir Global",
                 rot_clear: "Limpiar",
-                rot_none: "Elige una vértebra y marca 3 puntos: 1) Borde convexo, 2) Borde cóncavo, 3) Pedículo convexo."
+                rot_none: "Marca ambos bordes del cuerpo (en cualquier orden) y toca el pedículo que se acerca al centro."
             });
         }
 
@@ -104,57 +107,75 @@
         }
 
         // ====================================================================
-        // 1. MATEMÁTICA DE ROTACIÓN AXIAL (RAIMONDI / PERDRIOLLE + NASH & MOE)
+        // 1. MATEMÁTICA INTELIGENTE SIN DEPENDENCIA DEL ORDEN DE BORDES (L↔R)
         // ====================================================================
-        function computeAxialRotation(pts, invertFlag) {
+        function computeAxialRotation(pts, originSideOpt, invertGlobal) {
             if (!pts || pts.length < 3) return null;
-            const pConv = pts[0];
-            const pConc = pts[1];
-            const pPed  = pts[2];
 
-            const vx = pConc.x - pConv.x;
-            const vy = pConc.y - pConv.y;
+            // Normalizar automáticamente borde izquierdo y borde derecho según X (el orden de clic no importa)
+            const pLeft  = (pts[0].x <= pts[1].x) ? pts[0] : pts[1];
+            const pRight = (pts[0].x <= pts[1].x) ? pts[1] : pts[0];
+            const pPed   = pts[2];
+
+            const vx = pRight.x - pLeft.x;
+            const vy = pRight.y - pLeft.y;
             const W = Math.hypot(vx, vy);
             if (W < 2) return null;
 
             const ux = vx / W;
             const uy = vy / W;
-            // Proyección del pedículo sobre el eje transversal del cuerpo vertebral (compensa inclinación coronal)
-            const d = (pPed.x - pConv.x) * ux + (pPed.y - pConv.y) * uy;
-            const r = Math.max(0, Math.min(0.95, d / W));
+            const tiltRad = Math.atan2(vy, vx); // Inclinación coronal real del cuerpo vertebral
 
-            // Centro de pedículo en vértebra neutra ≈ 17% del ancho corporal desde el borde lateral
+            // Posición relativa del pedículo respecto al borde izquierdo (0 = izq, 0.5 = línea media, 1 = der)
+            const dFromLeft = (pPed.x - pLeft.x) * ux + (pPed.y - pLeft.y) * uy;
+            const rLeft = Math.max(0.02, Math.min(0.98, dFromLeft / W));
+
+            // Auto-detección de pared de origen (salvo que el usuario fuerce 'left'/'right' para Grado IV que cruza línea media)
+            let resolvedOrigin = originSideOpt;
+            if (resolvedOrigin !== 'left' && resolvedOrigin !== 'right') {
+                resolvedOrigin = (rLeft <= 0.5) ? 'left' : 'right';
+            }
+
+            const pOrigin = (resolvedOrigin === 'left') ? pLeft : pRight;
+            const pOpp    = (resolvedOrigin === 'left') ? pRight : pLeft;
+            const rEff    = (resolvedOrigin === 'left') ? rLeft : (1 - rLeft);
+
+            // Posición neutra del centro del pedículo ≈ 17% del ancho corporal desde su pared lateral
             const rNeutral = 0.17;
-            const shift = Math.max(0, r - rNeutral);
+            const shift = Math.max(0, rEff - rNeutral);
             const normS = Math.min(0.96, shift / 0.61);
             const degAbs = Math.min(55, Math.max(0, (Math.asin(normS) * 180) / Math.PI));
             const degRounded = Math.round(degAbs);
 
             let gradeNum = 0;
             let gradeRoman = '0';
-            if (r <= 0.205) { gradeNum = 0; gradeRoman = '0'; }
-            else if (r <= 0.30) { gradeNum = 1; gradeRoman = 'I'; }
-            else if (r <= 0.44) { gradeNum = 2; gradeRoman = 'II'; }
-            else if (r <= 0.54) { gradeNum = 3; gradeRoman = 'III'; }
+            if (rEff <= 0.205) { gradeNum = 0; gradeRoman = '0'; }
+            else if (rEff <= 0.30) { gradeNum = 1; gradeRoman = 'I'; }
+            else if (rEff <= 0.44) { gradeNum = 2; gradeRoman = 'II'; }
+            else if (rEff <= 0.54) { gradeNum = 3; gradeRoman = 'III'; }
             else { gradeNum = 4; gradeRoman = 'IV'; }
 
-            // Dirección estilo EOS: borde convexo a izquierda de pantalla (vx >= 0) -> barra derecha (+)
-            let sign = vx >= 0 ? 1 : -1;
-            if (invertFlag) sign = -sign;
+            // Convención EOS Insight: pedículo que migra desde pared izquierda hacia el centro -> barra derecha (+)
+            let sign = (resolvedOrigin === 'left') ? 1 : -1;
+            if (invertGlobal) sign = -sign;
             const signedDeg = degRounded === 0 ? 0 : (degRounded * sign);
 
             return {
+                pLeft, pRight, pOrigin, pOpp,
                 widthPx: W,
                 ux, uy,
                 nx: -uy, ny: ux,
-                ratio: r,
+                tiltRad,
+                rLeft,
+                ratio: rEff,
+                originSide: resolvedOrigin,
                 degAbs: degRounded,
                 signedDeg,
                 sign,
                 gradeNum,
                 gradeRoman,
-                midX: (pConv.x + pConc.x) / 2,
-                midY: (pConv.y + pConc.y) / 2
+                midX: (pLeft.x + pRight.x) / 2,
+                midY: (pLeft.y + pRight.y) / 2
             };
         }
 
@@ -168,9 +189,7 @@
 
         function getStageMeasurements(stageKey) {
             const cur = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
-            if (stageKey === cur) {
-                return Array.isArray(measurements) ? measurements : [];
-            }
+            if (stageKey === cur) return Array.isArray(measurements) ? measurements : [];
             if (typeof stageData !== 'undefined' && stageData && stageData[stageKey] && Array.isArray(stageData[stageKey].measurements)) {
                 return stageData[stageKey].measurements;
             }
@@ -187,7 +206,7 @@
             const rots = getRotMeasurements(getStageMeasurements(stageKey));
             const map = {};
             rots.forEach(m => {
-                const calc = computeAxialRotation(m.points, state.invertSign);
+                const calc = computeAxialRotation(m.points, m.originSide || 'auto', state.invertSign);
                 if (calc) map[m.level] = { item: m, ...calc };
             });
             return map;
@@ -214,13 +233,13 @@
         };
 
         // ====================================================================
-        // 2. RENDERIZADO EN LIENZO (SEÑALIZACIÓN INDIVIDUAL DE CADA VÉRTEBRA)
+        // 2. RENDERIZADO EN LIENZO AP (SEÑALIZACIÓN INDIVIDUAL DE VÉRTEBRAS)
         // ====================================================================
         function drawSingleAxialRotation(targetCtx, m, sc, isSelected, isLiveCanvas) {
-            const calc = computeAxialRotation(m.points, state.invertSign);
+            const calc = computeAxialRotation(m.points, m.originSide || 'auto', state.invertSign);
             if (!calc) return;
-            const pConv = m.points[0];
-            const pConc = m.points[1];
+            const pOrig = calc.pOrigin;
+            const pOpp  = calc.pOpp;
             const pPed  = m.points[2];
             const pal = GRADE_COLORS[calc.gradeNum] || GRADE_COLORS[1];
 
@@ -231,24 +250,25 @@
                 targetCtx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
                 targetCtx.lineWidth = 4.5 / sc;
                 targetCtx.beginPath();
-                targetCtx.moveTo(pConv.x, pConv.y);
-                targetCtx.lineTo(pConc.x, pConc.y);
+                targetCtx.moveTo(calc.pLeft.x, calc.pLeft.y);
+                targetCtx.lineTo(calc.pRight.x, calc.pRight.y);
                 targetCtx.stroke();
                 targetCtx.restore();
             }
 
+            // Guías de Nash & Moe desde el borde de origen auto-detectado hacia la línea media
             if (state.showGuides) {
                 const tickH = Math.min(calc.widthPx * 0.36, 20 / sc);
                 const fracs = [0, 1 / 6, 2 / 6, 0.5, 1];
                 fracs.forEach((f, idx) => {
-                    const gx = pConv.x + (pConc.x - pConv.x) * f;
-                    const gy = pConv.y + (pConc.y - pConv.y) * f;
+                    const gx = pOrig.x + (pOpp.x - pOrig.x) * f;
+                    const gy = pOrig.y + (pOpp.y - pOrig.y) * f;
                     const isEdgeOrMid = (idx === 0 || idx === 3 || idx === 4);
                     targetCtx.beginPath();
                     targetCtx.moveTo(gx - calc.nx * tickH, gy - calc.ny * tickH);
                     targetCtx.lineTo(gx + calc.nx * tickH, gy + calc.ny * tickH);
                     targetCtx.strokeStyle = idx === 3
-                        ? 'rgba(248, 113, 113, 0.78)'
+                        ? 'rgba(248, 113, 113, 0.80)'
                         : (isEdgeOrMid ? 'rgba(226, 232, 240, 0.72)' : 'rgba(148, 163, 184, 0.42)');
                     targetCtx.lineWidth = (isEdgeOrMid ? 1.3 : 0.9) / sc;
                     if (idx === 1 || idx === 2) targetCtx.setLineDash([2.5 / sc, 2.5 / sc]);
@@ -258,33 +278,37 @@
                 targetCtx.setLineDash([]);
             }
 
+            // Línea del ancho del cuerpo vertebral
             targetCtx.beginPath();
-            targetCtx.moveTo(pConv.x, pConv.y);
-            targetCtx.lineTo(pConc.x, pConc.y);
+            targetCtx.moveTo(calc.pLeft.x, calc.pLeft.y);
+            targetCtx.lineTo(calc.pRight.x, calc.pRight.y);
             targetCtx.strokeStyle = pal.hex;
             targetCtx.lineWidth = 1.8 / sc;
             targetCtx.stroke();
 
-            const projX = pConv.x + calc.ux * (calc.ratio * calc.widthPx);
-            const projY = pConv.y + calc.uy * (calc.ratio * calc.widthPx);
+            // Segmento blanco desde la pared de origen hasta la proyección del pedículo
+            const dirSign = (calc.originSide === 'left') ? 1 : -1;
+            const projX = pOrig.x + calc.ux * dirSign * (calc.ratio * calc.widthPx);
+            const projY = pOrig.y + calc.uy * dirSign * (calc.ratio * calc.widthPx);
             targetCtx.beginPath();
-            targetCtx.moveTo(pConv.x, pConv.y);
+            targetCtx.moveTo(pOrig.x, pOrig.y);
             targetCtx.lineTo(projX, projY);
             targetCtx.strokeStyle = '#ffffff';
             targetCtx.lineWidth = 2.2 / sc;
             targetCtx.stroke();
 
-            const rPed = 4.6 / sc;
+            // Punto del pedículo
             targetCtx.beginPath();
-            targetCtx.arc(pPed.x, pPed.y, rPed, 0, 2 * Math.PI);
+            targetCtx.arc(pPed.x, pPed.y, 4.6 / sc, 0, 2 * Math.PI);
             targetCtx.fillStyle = pal.hex;
             targetCtx.fill();
             targetCtx.lineWidth = 1.4 / sc;
             targetCtx.strokeStyle = '#0f172a';
             targetCtx.stroke();
 
+            // Puntos editables de los bordes en lienzo vivo
             if (isLiveCanvas) {
-                [pConv, pConc].forEach((pt, idx) => {
+                [calc.pOrigin, calc.pOpp].forEach((pt, idx) => {
                     targetCtx.beginPath();
                     targetCtx.arc(pt.x, pt.y, 3.4 / sc, 0, 2 * Math.PI);
                     targetCtx.fillStyle = idx === 0 ? '#facc15' : '#cbd5e1';
@@ -295,10 +319,14 @@
                 });
             }
 
+            // Etiqueta individual
             if (state.showLabels) {
                 if (!m.textPos) {
-                    const outSide = calc.ux >= 0 ? -1 : 1;
-                    m.textPos = { x: pConv.x + outSide * (18 / sc), y: pConv.y };
+                    const outSide = (calc.originSide === 'left') ? -1 : 1;
+                    m.textPos = {
+                        x: pOrig.x + outSide * (outSide < 0 ? 128 / sc : 16 / sc),
+                        y: pOrig.y
+                    };
                 }
                 const signTxt = calc.signedDeg > 0 ? `+${calc.signedDeg}°` : `${calc.signedDeg}°`;
                 const arrow = calc.signedDeg > 0 ? '↻' : (calc.signedDeg < 0 ? '↺' : '•');
@@ -312,8 +340,8 @@
                 const by = m.textPos.y - boxH / 2;
 
                 targetCtx.beginPath();
-                targetCtx.moveTo(pConv.x, pConv.y);
-                targetCtx.lineTo(bx + (bx < pConv.x ? tw + padX * 2 : 0), m.textPos.y);
+                targetCtx.moveTo(pOrig.x, pOrig.y);
+                targetCtx.lineTo(bx + (bx < pOrig.x ? tw + padX * 2 : 0), m.textPos.y);
                 targetCtx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
                 targetCtx.lineWidth = 0.9 / sc;
                 targetCtx.stroke();
@@ -360,33 +388,37 @@
                 targetCtx.setLineDash([4 / sc, 3 / sc]);
                 targetCtx.stroke();
             } else if (pts.length === 2) {
-                const p0 = pts[0], p1 = pts[1];
+                const pL = (pts[0].x <= pts[1].x) ? pts[0] : pts[1];
+                const pR = (pts[0].x <= pts[1].x) ? pts[1] : pts[0];
                 targetCtx.beginPath();
-                targetCtx.moveTo(p0.x, p0.y);
-                targetCtx.lineTo(p1.x, p1.y);
+                targetCtx.moveTo(pL.x, pL.y);
+                targetCtx.lineTo(pR.x, pR.y);
                 targetCtx.strokeStyle = '#38bdf8';
                 targetCtx.lineWidth = 2 / sc;
                 targetCtx.stroke();
 
-                const W = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+                const W = Math.hypot(pR.x - pL.x, pR.y - pL.y);
                 if (W > 4) {
-                    const ux = (p1.x - p0.x) / W, uy = (p1.y - p0.y) / W;
+                    const ux = (pR.x - pL.x) / W, uy = (pR.y - pL.y) / W;
                     const nx = -uy, ny = ux;
                     const th = Math.min(W * 0.4, 22 / sc);
-                    [0, 1 / 6, 2 / 6, 0.5, 1].forEach((f, idx) => {
-                        const gx = p0.x + (p1.x - p0.x) * f;
-                        const gy = p0.y + (p1.y - p0.y) * f;
+                    // Mostrar borde izq, línea media roja y borde der mientras acerca el cursor al pedículo
+                    [0, 1 / 6, 2 / 6, 0.5, 4 / 6, 5 / 6, 1].forEach((f, idx) => {
+                        const gx = pL.x + (pR.x - pL.x) * f;
+                        const gy = pL.y + (pR.y - pL.y) * f;
+                        const isMid = idx === 3;
+                        const isEdge = (idx === 0 || idx === 6);
                         targetCtx.beginPath();
                         targetCtx.moveTo(gx - nx * th, gy - ny * th);
                         targetCtx.lineTo(gx + nx * th, gy + ny * th);
-                        targetCtx.strokeStyle = idx === 3 ? 'rgba(248,113,113,0.85)' : 'rgba(226,232,240,0.6)';
-                        targetCtx.lineWidth = 1.2 / sc;
+                        targetCtx.strokeStyle = isMid ? 'rgba(248,113,113,0.85)' : (isEdge ? 'rgba(226,232,240,0.75)' : 'rgba(148,163,184,0.35)');
+                        targetCtx.lineWidth = (isMid || isEdge ? 1.3 : 0.9) / sc;
                         targetCtx.stroke();
                     });
                 }
 
                 if (state.hoverPt) {
-                    const calc = computeAxialRotation([p0, p1, state.hoverPt], state.invertSign);
+                    const calc = computeAxialRotation([pL, pR, state.hoverPt], 'auto', state.invertSign);
                     if (calc) {
                         targetCtx.beginPath();
                         targetCtx.arc(state.hoverPt.x, state.hoverPt.y, 4.5 / sc, 0, 2 * Math.PI);
@@ -418,7 +450,7 @@
         }
 
         // ====================================================================
-        // 3. MOTOR GRÁFICO ESTILO EOS (REUTILIZADO EN PANEL EN VIVO Y EXPORT)
+        // 3. COLUMNA VERTEBRAL ROTACIONAL ESTÉTICA + GRÁFICA ESTILO EOS
         // ====================================================================
         function drawAxialVertebraIcon(g, cx, cy, r, tiltDir) {
             g.save();
@@ -457,35 +489,248 @@
             g.restore();
         }
 
-        function drawEosRotationChartOnCanvas(g, x, y, w, h, levels, rotMap, titleStr, maxDegScale, compact) {
+        function drawSchematicRotatedColumn(g, x, y, w, h, plotTop, plotBot, levels, rotMap, compact) {
             g.save();
-            g.fillStyle = '#070b14';
+            // Fondo técnico sutil para el track de la columna
+            g.fillStyle = '#050912';
             g.fillRect(x, y, w, h);
             g.strokeStyle = '#1e293b';
-            g.lineWidth = 1.2;
+            g.lineWidth = 1;
             g.strokeRect(x, y, w, h);
 
-            const hdrH = compact ? 42 : 54;
-            const iconR = compact ? 12 : 17;
-            drawAxialVertebraIcon(g, x + (compact ? 24 : 36), y + (compact ? 21 : 28), iconR, -1);
-            drawAxialVertebraIcon(g, x + w - (compact ? 24 : 36), y + (compact ? 21 : 28), iconR, 1);
-
-            g.fillStyle = '#cbd5e1';
-            g.font = `bold ${compact ? 11.5 : 14}px "Segoe UI", Arial, sans-serif`;
+            // Cabecera del track de columna
+            g.fillStyle = '#94a3b8';
+            g.font = `bold ${compact ? 9.5 : 11.5}px "Segoe UI", Arial, sans-serif`;
             g.textAlign = 'center';
             g.textBaseline = 'middle';
-            g.fillText(titleStr, x + w / 2, y + (compact ? 16 : 24));
+            g.fillText(isEsLang() ? 'COLUMNA' : 'SPINE', x + w / 2, y + (compact ? 17 : 24));
+            g.fillStyle = '#475569';
+            g.font = `600 ${compact ? 8 : 9.5}px "Segoe UI", Arial, sans-serif`;
+            g.fillText(isEsLang() ? 'Perfil Axial' : 'Axial Profile', x + w / 2, y + (compact ? 30 : 40));
 
-            g.fillStyle = '#64748b';
-            g.font = `600 ${compact ? 8.5 : 10}px "Segoe UI", Arial, sans-serif`;
-            g.fillText(isEsLang() ? '2D • Raimondi / Nash-Moe' : '2D • Raimondi / Nash-Moe', x + w / 2, y + (compact ? 31 : 41));
+            const centerX = x + w / 2;
+            const plotH = Math.max(60, plotBot - plotTop);
+            const n = Math.max(1, levels.length);
+            const rowH = plotH / n;
 
+            // Línea vertical de plomada central (referencia de alineación)
+            g.strokeStyle = 'rgba(51, 65, 85, 0.55)';
+            g.lineWidth = 1;
+            g.setLineDash([3, 3]);
+            g.beginPath();
+            g.moveTo(centerX, plotTop);
+            g.lineTo(centerX, plotBot);
+            g.stroke();
+            g.setLineDash([]);
+
+            // Calcular desviación coronal normalizada desde las coordenadas reales de la placa AP
+            const measuredEntries = levels.map(l => rotMap[l]).filter(Boolean);
+            let refX = 0;
+            let avgBodyW = 60;
+            if (measuredEntries.length > 0) {
+                const topEntry = measuredEntries[0];
+                const botEntry = measuredEntries[measuredEntries.length - 1];
+                refX = (topEntry.midX + botEntry.midX) / 2;
+                avgBodyW = measuredEntries.reduce((a, r) => a + r.widthPx, 0) / measuredEntries.length;
+                if (avgBodyW < 10) avgBodyW = 60;
+            }
+
+            let maxOffsetNorm = 0;
+            measuredEntries.forEach(r => {
+                const off = Math.abs((r.midX - refX) / avgBodyW);
+                if (off > maxOffsetNorm) maxOffsetNorm = off;
+            });
+
+            const maxAllowedShift = w * 0.24;
+            const shiftScale = maxOffsetNorm > 0.15 ? Math.min(w * 0.12, maxAllowedShift / maxOffsetNorm) : (w * 0.08);
+
+            // Construir posiciones de cada vértebra (interpolando suavemente huecos intermedios)
+            const nodes = levels.map((lvl, i) => {
+                const ry = plotTop + (i + 0.5) * rowH;
+                const rec = rotMap[lvl] || null;
+                let cx = centerX;
+                if (rec && measuredEntries.length >= 2) {
+                    const dxPx = ((rec.midX - refX) / avgBodyW) * shiftScale;
+                    cx = centerX + Math.max(-maxAllowedShift, Math.min(maxAllowedShift, dxPx));
+                } else if (rec && rec.signedDeg !== 0) {
+                    // Con 1 sola vértebra medida, ligera pista visual de convexidad
+                    cx = centerX - Math.sign(rec.signedDeg) * Math.min(maxAllowedShift * 0.4, (rec.degAbs / 40) * (w * 0.10));
+                }
+                return { lvl, i, ry, cx, rec };
+            });
+
+            // Interpolar suavemente X de niveles no medidos entre dos niveles medidos para que la silueta no se quiebre
+            for (let i = 0; i < nodes.length; i++) {
+                if (nodes[i].rec) continue;
+                let prev = null, next = null;
+                for (let p = i - 1; p >= 0; p--) { if (nodes[p].rec) { prev = nodes[p]; break; } }
+                for (let q = i + 1; q < nodes.length; q++) { if (nodes[q].rec) { next = nodes[q]; break; } }
+                if (prev && next) {
+                    const t = (i - prev.i) / (next.i - prev.i);
+                    nodes[i].cx = prev.cx + (next.cx - prev.cx) * t;
+                } else if (prev) {
+                    nodes[i].cx = centerX + (prev.cx - centerX) * Math.max(0, 1 - (i - prev.i) * 0.35);
+                } else if (next) {
+                    nodes[i].cx = centerX + (next.cx - centerX) * Math.max(0, 1 - (next.i - i) * 0.35);
+                }
+            }
+
+            // 1. Curva luminosa suave conectando el eje vertebral de la columna
+            if (nodes.length >= 2) {
+                g.save();
+                g.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+                g.lineWidth = compact ? 2.2 : 3;
+                g.lineCap = 'round';
+                g.lineJoin = 'round';
+                g.beginPath();
+                g.moveTo(nodes[0].cx, nodes[0].ry);
+                for (let i = 1; i < nodes.length; i++) {
+                    const prev = nodes[i - 1], cur = nodes[i];
+                    const midY = (prev.ry + cur.ry) / 2;
+                    g.quadraticCurveTo(prev.cx, midY, cur.cx, cur.ry);
+                }
+                g.stroke();
+                g.restore();
+            }
+
+            // 2. Dibujar cada cuerpo vertebral estilizado (de T1 más estrecho a L5 más ancho)
+            nodes.forEach(nd => {
+                const lvlIdx = Math.max(0, ALL_LEVELS.indexOf(nd.lvl));
+                const anatWidthFactor = 0.68 + (lvlIdx / (ALL_LEVELS.length - 1)) * 0.36; // T1 estrecho -> L5 más ancho
+                const vW = Math.max(compact ? 18 : 26, Math.min(w * 0.46, (w * 0.42) * anatWidthFactor));
+                const vH = Math.max(compact ? 6.5 : 8.5, Math.min(compact ? 14 : 18, rowH * 0.72));
+                const rCorn = Math.min(3.5, vH * 0.32);
+
+                g.save();
+                g.translate(nd.cx, nd.ry);
+
+                if (nd.rec) {
+                    const rec = nd.rec;
+                    const pal = GRADE_COLORS[rec.gradeNum] || GRADE_COLORS[1];
+                    const clampedTilt = Math.max(-0.48, Math.min(0.48, rec.tiltRad || 0));
+                    g.rotate(clampedTilt);
+
+                    // Iluminación cilíndrica 3D desplazada según sentido y grado de rotación axial
+                    const rotFrac = Math.max(-1, Math.min(1, rec.signedDeg / 45));
+                    const lightStop = Math.max(0.18, Math.min(0.82, 0.50 - rotFrac * 0.28));
+                    const bodyGrad = g.createLinearGradient(-vW / 2, 0, vW / 2, 0);
+                    bodyGrad.addColorStop(0.0, '#1e293b');
+                    bodyGrad.addColorStop(lightStop, rec.gradeNum >= 3 ? '#7c2d12' : (rec.gradeNum === 2 ? '#453411' : '#0f3a52'));
+                    bodyGrad.addColorStop(Math.min(1, lightStop + 0.14), rec.gradeNum >= 3 ? '#fb923c' : (rec.gradeNum === 2 ? '#fbbf24' : '#38bdf8'));
+                    bodyGrad.addColorStop(1.0, '#0f172a');
+
+                    // Cuerpo vertebral con bordes cóncavos sutiles (forma anatómica)
+                    g.beginPath();
+                    if (g.roundRect) g.roundRect(-vW / 2, -vH / 2, vW, vH, rCorn);
+                    else g.rect(-vW / 2, -vH / 2, vW, vH);
+                    g.fillStyle = bodyGrad;
+                    g.fill();
+                    g.strokeStyle = pal.hex;
+                    g.lineWidth = compact ? 1.0 : 1.25;
+                    g.stroke();
+
+                    // Apófisis espinosa (desviada hacia la concavidad al rotar el cuerpo hacia la convexidad)
+                    const spShiftX = rotFrac * (vW * 0.24);
+                    g.beginPath();
+                    g.ellipse(spShiftX, vH * 0.08, Math.max(1.2, vW * 0.055), Math.max(2.2, vH * 0.30), 0, 0, 2 * Math.PI);
+                    g.fillStyle = 'rgba(241, 245, 249, 0.45)';
+                    g.fill();
+
+                    // Pedículo CONVEXO (desplazado exactamente según rLeft medido!)
+                    const pedConvX = -vW / 2 + rec.rLeft * vW;
+                    const pedRx = Math.max(1.6, vW * 0.085);
+                    const pedRy = Math.max(2.0, vH * 0.28);
+
+                    g.beginPath();
+                    g.ellipse(pedConvX, -vH * 0.06, pedRx, pedRy, 0, 0, 2 * Math.PI);
+                    g.fillStyle = '#020617';
+                    g.fill();
+                    g.strokeStyle = '#ffffff';
+                    g.lineWidth = compact ? 1.1 : 1.35;
+                    g.stroke();
+
+                    // Pedículo CÓNCAVO (visible en Grado 0–I, se estrecha y desaparece en Grado II–IV)
+                    if (rec.gradeNum <= 2) {
+                        const oppAlpha = rec.gradeNum === 0 ? 0.85 : (rec.gradeNum === 1 ? 0.50 : 0.22);
+                        const oppSide = (rec.originSide === 'left') ? 1 : -1;
+                        const pedConcX = oppSide * (vW * (0.33 + rec.gradeNum * 0.06));
+                        const concRx = pedRx * (1 - rec.gradeNum * 0.28);
+                        g.save();
+                        g.globalAlpha = oppAlpha;
+                        g.beginPath();
+                        g.ellipse(pedConcX, -vH * 0.06, Math.max(0.8, concRx), pedRy * 0.92, 0, 0, 2 * Math.PI);
+                        g.strokeStyle = '#cbd5e1';
+                        g.lineWidth = compact ? 0.9 : 1.1;
+                        g.stroke();
+                        g.restore();
+                    }
+                } else {
+                    // Vértebra fantasma neutra (no medida todavía) para mantener continuidad estética
+                    g.beginPath();
+                    if (g.roundRect) g.roundRect(-vW / 2, -vH / 2, vW, vH, rCorn);
+                    else g.rect(-vW / 2, -vH / 2, vW, vH);
+                    g.fillStyle = 'rgba(30, 41, 59, 0.32)';
+                    g.fill();
+                    g.strokeStyle = 'rgba(71, 85, 105, 0.35)';
+                    g.lineWidth = 0.8;
+                    g.stroke();
+
+                    // Dos pequeños puntos neutros
+                    g.fillStyle = 'rgba(100, 116, 139, 0.35)';
+                    g.beginPath();
+                    g.arc(-vW * 0.30, 0, Math.max(1, vH * 0.14), 0, 2 * Math.PI);
+                    g.arc(vW * 0.30, 0, Math.max(1, vH * 0.14), 0, 2 * Math.PI);
+                    g.fill();
+                }
+
+                g.restore();
+            });
+
+            g.restore();
+        }
+
+        function drawEosRotationChartOnCanvas(g, x, y, w, h, levels, rotMap, titleStr, maxDegScale, compact, withSpineColumn) {
+            const showCol = (withSpineColumn !== false);
+            const colTrackW = showCol ? Math.round(w * (compact ? 0.30 : 0.29)) : 0;
+            const gapTrack = showCol ? 4 : 0;
+            const barX = x + colTrackW + gapTrack;
+            const barW = w - colTrackW - gapTrack;
+
+            const hdrH = compact ? 42 : 54;
             const plotTop = y + hdrH + 4;
             const plotBot = y + h - (compact ? 28 : 38);
+
+            // 1. Track izquierdo: Columna Vertebral Rotacional sincronizada
+            if (showCol && colTrackW >= 46) {
+                drawSchematicRotatedColumn(g, x, y, colTrackW, h, plotTop, plotBot, levels, rotMap, compact);
+            }
+
+            // 2. Track derecho: Gráfica de barras divergentes estilo EOS
+            g.save();
+            g.fillStyle = '#070b14';
+            g.fillRect(barX, y, barW, h);
+            g.strokeStyle = '#1e293b';
+            g.lineWidth = 1.2;
+            g.strokeRect(barX, y, barW, h);
+
+            const iconR = compact ? 11 : 16;
+            drawAxialVertebraIcon(g, barX + (compact ? 20 : 32), y + (compact ? 21 : 28), iconR, -1);
+            drawAxialVertebraIcon(g, barX + barW - (compact ? 20 : 32), y + (compact ? 21 : 28), iconR, 1);
+
+            g.fillStyle = '#cbd5e1';
+            g.font = `bold ${compact ? 11 : 13.5}px "Segoe UI", Arial, sans-serif`;
+            g.textAlign = 'center';
+            g.textBaseline = 'middle';
+            g.fillText(titleStr, barX + barW / 2, y + (compact ? 16 : 24));
+
+            g.fillStyle = '#64748b';
+            g.font = `600 ${compact ? 8 : 9.8}px "Segoe UI", Arial, sans-serif`;
+            g.fillText(isEsLang() ? '2D • Raimondi / Nash-Moe' : '2D • Raimondi / Nash-Moe', barX + barW / 2, y + (compact ? 30 : 41));
+
             const plotH = Math.max(60, plotBot - plotTop);
-            const padSide = compact ? 18 : 36;
-            const centerX = x + w / 2;
-            const halfW = (w / 2) - padSide;
+            const padSide = compact ? 14 : 30;
+            const centerX = barX + barW / 2;
+            const halfW = (barW / 2) - padSide;
 
             const scaleMax = maxDegScale || 40;
             const pxPerDeg = halfW / scaleMax;
@@ -517,8 +762,8 @@
 
             const n = Math.max(1, levels.length);
             const rowH = plotH / n;
-            const barH = Math.max(compact ? 6 : 8, Math.min(compact ? 14 : 18, rowH * 0.62));
-            const fontSz = Math.max(compact ? 8.5 : 9.5, Math.min(compact ? 10.5 : 12.5, rowH * 0.56));
+            const barH = Math.max(compact ? 6 : 8, Math.min(compact ? 13 : 17, rowH * 0.62));
+            const fontSz = Math.max(compact ? 8.2 : 9.5, Math.min(compact ? 10 : 12, rowH * 0.56));
 
             levels.forEach((lvl, i) => {
                 const ry = plotTop + (i + 0.5) * rowH;
@@ -526,7 +771,7 @@
 
                 if (lvl === apexLvl && apexAbs >= 5) {
                     g.fillStyle = 'rgba(56, 189, 248, 0.10)';
-                    g.fillRect(x + 4, ry - rowH / 2, w - 8, rowH);
+                    g.fillRect(barX + 4, ry - rowH / 2, barW - 8, rowH);
                 }
 
                 if (rec) {
@@ -584,7 +829,7 @@
             g.lineTo(centerX + halfW, plotBot + 3);
             g.stroke();
 
-            g.font = `600 ${compact ? 8.5 : 10}px "Segoe UI", Arial, sans-serif`;
+            g.font = `600 ${compact ? 8.2 : 9.8}px "Segoe UI", Arial, sans-serif`;
             g.fillStyle = '#94a3b8';
             g.textAlign = 'center';
             g.textBaseline = 'top';
@@ -601,7 +846,7 @@
         }
 
         // ====================================================================
-        // 4. PANEL FLOTANTE EN VIVO AL LADO DE LA RADIOGRAFÍA (SIN ABRIR MODAL)
+        // 4. PANEL FLOTANTE EN VIVO AL LADO DE LA RADIOGRAFÍA
         // ====================================================================
         function ensureLiveChartPanel() {
             let panel = document.getElementById('sp-rot-live-panel');
@@ -613,14 +858,14 @@
             panel = document.createElement('div');
             panel.id = 'sp-rot-live-panel';
             panel.className = 'hidden absolute top-14 right-3 bg-gray-950/95 border border-cyan-500/80 rounded-xl shadow-2xl z-40 backdrop-blur-md select-none text-xs text-gray-200 overflow-hidden';
-            panel.style.width = window.innerWidth < 640 ? '248px' : '285px';
-            panel.style.maxWidth = '92vw';
+            panel.style.width = window.innerWidth < 640 ? '290px' : '340px';
+            panel.style.maxWidth = '94vw';
 
             panel.innerHTML = `
                 <div id="sp-rot-live-hdr" class="flex items-center justify-between gap-2 bg-gray-900 px-3 py-2 border-b border-gray-800 cursor-move">
                     <div class="flex items-center gap-1.5 pointer-events-none">
                         <span>🌀</span>
-                        <span id="sp-rot-live-title" class="font-bold text-cyan-300 text-[11.5px]">Rotación Axial</span>
+                        <span id="sp-rot-live-title" class="font-bold text-cyan-300 text-[11.5px]">Columna y Rotación Axial</span>
                     </div>
                     <div class="flex items-center gap-1">
                         <button type="button" id="sp-rot-live-min" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-[11px] font-bold leading-none" title="Minimize / Expand">−</button>
@@ -629,7 +874,7 @@
                 </div>
                 <div id="sp-rot-live-body" class="p-2.5 space-y-2 cursor-default">
                     <div class="flex items-center justify-between gap-1 text-[10px]">
-                        <div id="sp-rot-live-tabs" class="flex items-center gap-1">
+                        <div class="flex items-center gap-1">
                             <button type="button" data-rl-mode="auto" class="px-1.5 py-0.5 rounded font-bold bg-cyan-600 text-white">Auto</button>
                             <button type="button" data-rl-mode="compare" class="px-1.5 py-0.5 rounded font-semibold bg-gray-800 text-gray-300">Pre/Post</button>
                         </div>
@@ -641,16 +886,22 @@
                     </div>
 
                     <div class="bg-black rounded-lg overflow-hidden border border-gray-800 flex justify-center">
-                        <canvas id="sp-rot-live-canvas" width="265" height="320" style="width:100%;height:auto;display:block;"></canvas>
+                        <canvas id="sp-rot-live-canvas" width="320" height="340" style="width:100%;height:auto;display:block;"></canvas>
                     </div>
 
                     <div id="sp-rot-live-kpi" class="bg-gray-900/90 border border-gray-800 rounded-lg px-2 py-1.5 text-[10.5px] text-gray-200 space-y-0.5"></div>
 
-                    <div class="flex items-center justify-between gap-1.5 pt-0.5">
-                        <label class="flex items-center gap-1 text-[10px] text-gray-300 cursor-pointer select-none">
-                            <input type="checkbox" id="sp-rot-live-only" class="accent-cyan-500 w-3 h-3">
-                            <span id="sp-rot-live-only-lbl">Solo medidas</span>
-                        </label>
+                    <div class="flex items-center justify-between gap-1.5 pt-0.5 flex-wrap">
+                        <div class="flex items-center gap-2">
+                            <label class="flex items-center gap-1 text-[10px] text-gray-300 cursor-pointer select-none">
+                                <input type="checkbox" id="sp-rot-live-col" checked class="accent-cyan-500 w-3 h-3">
+                                <span id="sp-rot-live-col-lbl">Columna</span>
+                            </label>
+                            <label class="flex items-center gap-1 text-[10px] text-gray-300 cursor-pointer select-none">
+                                <input type="checkbox" id="sp-rot-live-only" class="accent-cyan-500 w-3 h-3">
+                                <span id="sp-rot-live-only-lbl">Solo medidas</span>
+                            </label>
+                        </div>
                         <button type="button" id="sp-rot-live-export" class="bg-sky-700 hover:bg-sky-600 text-white font-bold px-2 py-1 rounded text-[10px] transition-colors">📸 Exportar / PDF</button>
                     </div>
                 </div>
@@ -658,12 +909,10 @@
 
             container.appendChild(panel);
 
-            // Evitar que toques o clics dentro del panel muevan la radiografía de fondo
             ['mousedown', 'touchstart', 'pointerdown', 'wheel'].forEach(evt => {
                 panel.addEventListener(evt, e => e.stopPropagation(), { passive: evt === 'wheel' || evt === 'touchstart' });
             });
 
-            // Arrastre limpio solo desde la barra de título
             const hdr = document.getElementById('sp-rot-live-hdr');
             let dragPanel = null;
             const startDrag = (cx, cy) => {
@@ -685,20 +934,12 @@
             };
             const endDrag = () => { dragPanel = null; };
 
-            hdr.addEventListener('mousedown', (e) => {
-                if (e.target.tagName === 'BUTTON') return;
-                startDrag(e.clientX, e.clientY);
-            });
+            hdr.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'BUTTON') startDrag(e.clientX, e.clientY); });
             window.addEventListener('mousemove', (e) => { if (dragPanel) moveDrag(e.clientX, e.clientY); });
             window.addEventListener('mouseup', endDrag);
 
-            hdr.addEventListener('touchstart', (e) => {
-                if (e.target.tagName === 'BUTTON' || e.touches.length !== 1) return;
-                startDrag(e.touches[0].clientX, e.touches[0].clientY);
-            }, { passive: true });
-            window.addEventListener('touchmove', (e) => {
-                if (dragPanel && e.touches.length === 1) moveDrag(e.touches[0].clientX, e.touches[0].clientY);
-            }, { passive: true });
+            hdr.addEventListener('touchstart', (e) => { if (e.target.tagName !== 'BUTTON' && e.touches.length === 1) startDrag(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+            window.addEventListener('touchmove', (e) => { if (dragPanel && e.touches.length === 1) moveDrag(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
             window.addEventListener('touchend', endDrag);
 
             document.getElementById('sp-rot-live-close').onclick = () => {
@@ -718,6 +959,10 @@
             document.getElementById('sp-rot-live-to').onchange = function() {
                 state.toLevel = this.value;
                 const sT = document.getElementById('rot-to-sel'); if (sT) sT.value = state.toLevel;
+                updateLiveChartPanel();
+            };
+            document.getElementById('sp-rot-live-col').onchange = function() {
+                state.showSpineColumn = !!this.checked;
                 updateLiveChartPanel();
             };
             document.getElementById('sp-rot-live-only').onchange = function() {
@@ -746,25 +991,28 @@
             const hasPost = Object.keys(postMap).length > 0;
             const curStage = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
 
-            // Sincronizar etiquetas e inputs
             const titleEl = document.getElementById('sp-rot-live-title');
-            if (titleEl) titleEl.innerText = isEs ? 'Rotación Axial (En Vivo)' : 'Axial Rotation (Live)';
+            if (titleEl) titleEl.innerText = isEs ? 'Columna y Rotación (En Vivo)' : 'Spine & Rotation (Live)';
+            const colLbl = document.getElementById('sp-rot-live-col-lbl');
+            if (colLbl) colLbl.innerText = isEs ? 'Columna' : 'Spine';
             const onlyLbl = document.getElementById('sp-rot-live-only-lbl');
-            if (onlyLbl) onlyLbl.innerText = isEs ? 'Solo medidas' : 'Measured only';
+            if (onlyLbl) onlyLbl.innerText = isEs ? 'Solo medidas' : 'Measured';
             const expBtn = document.getElementById('sp-rot-live-export');
             if (expBtn) expBtn.innerText = isEs ? '📸 Exportar / PDF' : '📸 Export / PDF';
 
             const fSel = document.getElementById('sp-rot-live-from');
             const tSel = document.getElementById('sp-rot-live-to');
+            const cChk = document.getElementById('sp-rot-live-col');
             const oChk = document.getElementById('sp-rot-live-only');
             if (fSel) fSel.value = state.fromLevel;
             if (tSel) tSel.value = state.toLevel;
+            if (cChk) cChk.checked = state.showSpineColumn;
             if (oChk) oChk.checked = state.onlyMeasuredInChart;
 
             const showCompare = (state.livePanelMode === 'compare' && (hasPre || hasPost));
             panel.style.width = showCompare
-                ? (window.innerWidth < 640 ? '92vw' : '420px')
-                : (window.innerWidth < 640 ? '248px' : '285px');
+                ? (window.innerWidth < 640 ? '94vw' : '480px')
+                : (window.innerWidth < 640 ? '290px' : '340px');
 
             panel.querySelectorAll('[data-rl-mode]').forEach(btn => {
                 const m = btn.getAttribute('data-rl-mode');
@@ -784,8 +1032,8 @@
 
             const cEl = document.getElementById('sp-rot-live-canvas');
             const dpr = Math.min(2, window.devicePixelRatio || 1);
-            const logicalW = showCompare ? 400 : 265;
-            const logicalH = Math.max(220, Math.min(390, 86 + levels.length * 18));
+            const logicalW = showCompare ? 460 : 320;
+            const logicalH = Math.max(240, Math.min(410, 86 + levels.length * 19));
             cEl.width = Math.round(logicalW * dpr);
             cEl.height = Math.round(logicalH * dpr);
             const g = cEl.getContext('2d');
@@ -796,18 +1044,17 @@
 
             if (showCompare) {
                 const half = Math.floor((logicalW - 6) / 2);
-                drawEosRotationChartOnCanvas(g, 0, 0, half, logicalH, levels, preMap, 'PRE-OP', scaleMax, true);
-                drawEosRotationChartOnCanvas(g, half + 6, 0, logicalW - half - 6, logicalH, levels, postMap, 'POST-OP', scaleMax, true);
+                drawEosRotationChartOnCanvas(g, 0, 0, half, logicalH, levels, preMap, 'PRE-OP', scaleMax, true, state.showSpineColumn);
+                drawEosRotationChartOnCanvas(g, half + 6, 0, logicalW - half - 6, logicalH, levels, postMap, 'POST-OP', scaleMax, true, state.showSpineColumn);
             } else {
                 const activeMap = curStage === 'post' ? postMap : preMap;
                 const activeTitle = curStage === 'post'
                     ? (isEs ? 'ROTACIÓN POST-OP' : 'POST-OP ROTATION')
                     : (isEs ? 'ROTACIÓN PRE-OP' : 'PRE-OP ROTATION');
-                drawEosRotationChartOnCanvas(g, 0, 0, logicalW, logicalH, levels, activeMap, activeTitle, scaleMax, true);
+                drawEosRotationChartOnCanvas(g, 0, 0, logicalW, logicalH, levels, activeMap, activeTitle, scaleMax, true, state.showSpineColumn);
             }
             g.restore();
 
-            // Resumen de ápice y desrotación en el pie del panel vivo
             const findApex = (mp) => {
                 let best = null;
                 levels.forEach(l => {
@@ -834,7 +1081,7 @@
                     rows.push(`<div class="flex justify-between"><span class="text-gray-400">${isEs ? 'Desrotación:' : 'Derotation:'}</span><strong class="text-amber-300">${aPre.level}: ${aPre.degAbs}° → ${postAt.degAbs}° (${pct}%)</strong></div>`);
                 }
                 if (!rows.length) {
-                    rows.push(`<div class="text-gray-500 italic text-[10px]">${isEs ? 'Mide vértebras en la placa AP para ver las barras en vivo.' : 'Measure vertebrae on the AP X-Ray to see live bars.'}</div>`);
+                    rows.push(`<div class="text-gray-500 italic text-[10px]">${isEs ? 'Mide vértebras en la placa AP para ver la columna y las barras en vivo.' : 'Measure vertebrae on the AP X-Ray to see the spine & bars live.'}</div>`);
                 }
                 kpiEl.innerHTML = rows.join('');
             }
@@ -898,10 +1145,10 @@
             const gap = 20;
             const hdrH = 66;
             const imgH = 560;
-            const chartH = Math.max(360, Math.min(540, 110 + levels.length * 24));
+            const chartH = Math.max(380, Math.min(560, 110 + levels.length * 25));
             const footH = 44;
 
-            const colW = isDual ? 540 : 620;
+            const colW = isDual ? 580 : 660;
             const outW = isDual ? (pad * 2 + colW * 2 + gap) : (pad * 2 + colW);
             const outH = hdrH + imgH + 16 + chartH + footH + pad;
 
@@ -970,7 +1217,7 @@
 
                 const chartY = imgY + imgH + 14;
                 const cTitle = isEs ? 'ROTACIÓN AXIAL' : 'AXIAL ROTATION';
-                drawEosRotationChartOnCanvas(g, colX, chartY, colW, chartH, levels, rotMap, cTitle, scaleMax, false);
+                drawEosRotationChartOnCanvas(g, colX, chartY, colW, chartH, levels, rotMap, cTitle, scaleMax, false, state.showSpineColumn);
             };
 
             if (isDual) {
@@ -987,8 +1234,8 @@
             g.textAlign = 'center';
             g.textBaseline = 'middle';
             const footTxt = isEs
-                ? 'Estimación radiográfica 2D (Raimondi / Nash-Moe) • Grados positivos (+) = barra derecha / negativos (-) = barra izquierda • SpinePlan Pro'
-                : '2D Radiographic Estimate (Raimondi / Nash-Moe) • Positive (+) = right bar / Negative (-) = left bar • SpinePlan Pro';
+                ? 'Estimación radiográfica 2D (Raimondi / Nash-Moe) • Perfil esquemático de columna + grados axiales • SpinePlan Pro'
+                : '2D Radiographic Estimate (Raimondi / Nash-Moe) • Schematic spine profile + axial degrees • SpinePlan Pro';
             g.fillText(footTxt, outW / 2, outH - 22);
 
             return out;
@@ -1016,7 +1263,7 @@
                     <div class="flex flex-wrap justify-between items-center gap-2 bg-gray-950 px-4 py-3 border-b border-gray-800 shrink-0">
                         <div>
                             <h3 class="text-cyan-400 font-bold text-sm">📸 ${isEs ? 'Exportar e Imprimir Comparativa AP (Rotación Axial)' : 'Export & Print AP Comparison (Axial Rotation)'}</h3>
-                            <p class="text-[10px] text-gray-400">${isEs ? 'Evaluación individual por vértebra (Raimondi / Nash-Moe 2D)' : 'Individual vertebra evaluation (2D Raimondi / Nash-Moe)'}</p>
+                            <p class="text-[10px] text-gray-400">${isEs ? 'Columna esquemática + Gráfica de barras (Raimondi / Nash-Moe 2D)' : 'Schematic spine + Bar chart (2D Raimondi / Nash-Moe)'}</p>
                         </div>
                         <button type="button" id="sp-rot-close" class="text-gray-300 hover:text-white bg-gray-800 rounded px-2.5 py-1 font-bold">&times;</button>
                     </div>
@@ -1031,11 +1278,15 @@
                             <select id="sp-rot-m-from" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-[11px] text-white font-bold">${lvlOpts}</select>
                             <span class="text-gray-500">→</span>
                             <select id="sp-rot-m-to" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-[11px] text-white font-bold">${lvlOpts}</select>
-                            <label class="flex items-center gap-1 text-[10.5px] text-gray-300 cursor-pointer select-none ml-1">
+                            <label class="flex items-center gap-1 text-[10.5px] text-cyan-300 cursor-pointer select-none ml-1">
+                                <input type="checkbox" id="sp-rot-m-col" ${state.showSpineColumn ? 'checked' : ''} class="accent-cyan-500 w-3.5 h-3.5">
+                                <span>${isEs ? 'Columna' : 'Spine'}</span>
+                            </label>
+                            <label class="flex items-center gap-1 text-[10.5px] text-gray-300 cursor-pointer select-none">
                                 <input type="checkbox" id="sp-rot-m-only" ${state.onlyMeasuredInChart ? 'checked' : ''} class="accent-cyan-500 w-3.5 h-3.5">
                                 <span>${isEs ? 'Solo medidas' : 'Measured only'}</span>
                             </label>
-                            <label class="flex items-center gap-1 text-[10.5px] text-emerald-300 cursor-pointer select-none ml-1">
+                            <label class="flex items-center gap-1 text-[10.5px] text-emerald-300 cursor-pointer select-none">
                                 <input type="checkbox" id="sp-rot-m-anon" checked class="accent-emerald-500 w-3.5 h-3.5">
                                 <span>${isEs ? 'Anonimizar' : 'Anonymize'}</span>
                             </label>
@@ -1183,6 +1434,11 @@
                 renderModalContent();
                 updateLiveChartPanel();
             };
+            document.getElementById('sp-rot-m-col').onchange = function() {
+                state.showSpineColumn = !!this.checked;
+                renderModalContent();
+                updateLiveChartPanel();
+            };
             document.getElementById('sp-rot-m-only').onchange = function() {
                 state.onlyMeasuredInChart = !!this.checked;
                 renderModalContent();
@@ -1250,7 +1506,7 @@
         }
 
         // ====================================================================
-        // 6. TARJETA LATERAL 7D (SELECCIÓN MANUAL INDIVIDUAL DE VÉRTEBRAS)
+        // 6. TARJETA LATERAL 7D (CON BOTÓN INDIVIDUAL ⇄ PARA GRADO IV)
         // ====================================================================
         function refreshRotationCardUI() {
             const rots = getRotMeasurements();
@@ -1281,17 +1537,21 @@
             if (sF) sF.value = state.fromLevel;
             if (sT) sT.value = state.toLevel;
 
+            const isEs = isEsLang();
             const listEl = document.getElementById('rot-measured-list');
             if (listEl) {
                 if (!rots.length) {
-                    listEl.innerHTML = `<div class="text-[10px] text-gray-500 italic">${esc(tr('rot_none', 'Select a vertebra and mark 3 points.'))}</div>`;
+                    listEl.innerHTML = `<div class="text-[10px] text-gray-500 italic">${esc(tr('rot_none', 'Mark both borders (any order), then the medial pedicle.'))}</div>`;
                 } else {
                     listEl.innerHTML = rots.map(m => {
-                        const calc = computeAxialRotation(m.points, state.invertSign);
+                        const calc = computeAxialRotation(m.points, m.originSide || 'auto', state.invertSign);
                         if (!calc) return '';
                         const pal = GRADE_COLORS[calc.gradeNum] || GRADE_COLORS[1];
                         const signTxt = calc.signedDeg > 0 ? `+${calc.signedDeg}°` : `${calc.signedDeg}°`;
                         const isSel = m.id === state.selectedId;
+                        const flipTitle = isEs
+                            ? 'Cambiar pared de origen (útil en Grado IV si el pedículo cruzó la línea media)'
+                            : 'Flip origin wall (useful for Grade IV if pedicle crossed midline)';
                         return `
                             <div data-rot-row="${m.id}" class="flex items-center justify-between gap-1 px-2 py-1 rounded border ${isSel ? 'border-amber-400 bg-gray-800' : 'border-gray-800 bg-gray-900/70'} cursor-pointer">
                                 <div class="flex items-center gap-1.5">
@@ -1299,7 +1559,10 @@
                                     <span class="font-extrabold text-[11px]" style="color:${pal.text}">${signTxt}</span>
                                     <span class="text-[9.5px] px-1.5 py-0.2 rounded font-bold" style="background:${pal.bg};color:${pal.text}">G-${calc.gradeRoman}</span>
                                 </div>
-                                <button type="button" data-rot-del="${m.id}" class="text-gray-400 hover:text-rose-400 font-bold px-1 text-xs" title="Delete">&times;</button>
+                                <div class="flex items-center gap-1">
+                                    <button type="button" data-rot-flip="${m.id}" class="bg-gray-800 hover:bg-cyan-700 text-cyan-300 hover:text-white border border-gray-700 rounded px-1 py-0.2 text-[10px] font-bold" title="${esc(flipTitle)}">⇄</button>
+                                    <button type="button" data-rot-del="${m.id}" class="text-gray-400 hover:text-rose-400 font-bold px-1 text-xs" title="Delete">&times;</button>
+                                </div>
                             </div>
                         `;
                     }).join('');
@@ -1314,6 +1577,21 @@
                                 refreshRotationCardUI();
                                 if (typeof draw === 'function') draw();
                             }
+                        };
+                    });
+
+                    listEl.querySelectorAll('[data-rot-flip]').forEach(btn => {
+                        btn.onclick = (e) => {
+                            e.stopPropagation();
+                            const id = Number(btn.getAttribute('data-rot-flip'));
+                            const item = rots.find(x => x.id === id);
+                            if (!item) return;
+                            const curCalc = computeAxialRotation(item.points, item.originSide || 'auto', state.invertSign);
+                            item.originSide = (curCalc && curCalc.originSide === 'left') ? 'right' : 'left';
+                            state.selectedId = item.id;
+                            refreshRotationCardUI();
+                            if (typeof draw === 'function') draw();
+                            updateLiveChartPanel();
                         };
                     });
 
@@ -1359,8 +1637,8 @@
             refreshRotationCardUI();
             if (typeof updateStatus === 'function') {
                 updateStatus(isEsLang()
-                    ? `🌀 ${state.selectedLevel} — Paso 1/3: Toca el BORDE LATERAL CONVEXO del cuerpo vertebral.`
-                    : `🌀 ${state.selectedLevel} — Step 1/3: Tap the CONVEX lateral border of the vertebral body.`);
+                    ? `🌀 ${state.selectedLevel} — Paso 1/3: Toca un BORDE LATERAL del cuerpo vertebral (el orden Izq/Der no importa).`
+                    : `🌀 ${state.selectedLevel} — Step 1/3: Tap either LATERAL BORDER of the vertebral body (L/R order does not matter).`);
             }
         }
 
@@ -1375,20 +1653,20 @@
             if (n === 1) {
                 if (typeof updateStatus === 'function') {
                     updateStatus(isEsLang()
-                        ? `🌀 ${state.selectedLevel} — Paso 2/3: Toca el BORDE LATERAL CÓNCAVO opuesto de ${state.selectedLevel}.`
-                        : `🌀 ${state.selectedLevel} — Step 2/3: Tap the opposite CONCAVE lateral border of ${state.selectedLevel}.`);
+                        ? `🌀 ${state.selectedLevel} — Paso 2/3: Toca el BORDE LATERAL OPUESTO de ${state.selectedLevel}.`
+                        : `🌀 ${state.selectedLevel} — Step 2/3: Tap the OPPOSITE LATERAL BORDER of ${state.selectedLevel}.`);
                 }
                 if (typeof draw === 'function') draw();
             } else if (n === 2) {
                 if (typeof updateStatus === 'function') {
                     updateStatus(isEsLang()
-                        ? `🌀 ${state.selectedLevel} — Paso 3/3: Toca el CENTRO DEL PEDÍCULO CONVEXO de ${state.selectedLevel}.`
-                        : `🌀 ${state.selectedLevel} — Step 3/3: Tap the CENTER OF THE CONVEX PEDICLE of ${state.selectedLevel}.`);
+                        ? `🌀 ${state.selectedLevel} — Paso 3/3: Toca el CENTRO DEL PEDÍCULO visible (el que se desplaza hacia el centro).`
+                        : `🌀 ${state.selectedLevel} — Step 3/3: Tap the CENTER OF THE VISIBLE PEDICLE (the one shifting toward the center).`);
                 }
                 if (typeof draw === 'function') draw();
             } else if (n === 3) {
                 const pts = state.tempPoints.map(p => ({ x: p.x, y: p.y }));
-                const calc = computeAxialRotation(pts, state.invertSign);
+                const calc = computeAxialRotation(pts, 'auto', state.invertSign);
                 if (!calc) {
                     state.tempPoints = [];
                     return;
@@ -1397,15 +1675,16 @@
                 measurements = measurements.filter(m => !(m.type === 'axial_rot' && m.level === state.selectedLevel));
 
                 const sc = (typeof baseScale !== 'undefined' && typeof zoomScale !== 'undefined') ? (baseScale * zoomScale) : 1;
-                const outSide = calc.ux >= 0 ? -1 : 1;
+                const outSide = (calc.originSide === 'left') ? -1 : 1;
                 const newItem = {
                     id: Date.now() + Math.floor(Math.random() * 1000),
                     type: 'axial_rot',
                     level: state.selectedLevel,
+                    originSide: 'auto',
                     points: pts,
                     textPos: {
-                        x: pts[0].x + outSide * (outSide < 0 ? 125 / sc : 16 / sc),
-                        y: pts[0].y
+                        x: calc.pOrigin.x + outSide * (outSide < 0 ? 128 / sc : 16 / sc),
+                        y: calc.pOrigin.y
                     }
                 };
                 measurements.push(newItem);
@@ -1429,7 +1708,6 @@
                     if (idxNew > idxTo) state.toLevel = newItem.level;
                 }
 
-                // En pantallas medianas/grandes abrir automáticamente la gráfica al lado de la Rx
                 if (window.innerWidth >= 768 && !state.livePanelOpen) {
                     openOrToggleLiveChartPanel(true);
                 }
@@ -1441,8 +1719,8 @@
                 const sTxt = calc.signedDeg > 0 ? `+${calc.signedDeg}°` : `${calc.signedDeg}°`;
                 if (typeof updateStatus === 'function') {
                     updateStatus(isEsLang()
-                        ? `✅ ${newItem.level}: ${sTxt} (Nash-Moe Grado ${calc.gradeRoman}). Elige manualmente la siguiente vértebra.`
-                        : `✅ ${newItem.level}: ${sTxt} (Nash-Moe Grade ${calc.gradeRoman}). Manually pick the next vertebra.`);
+                        ? `✅ ${newItem.level}: ${sTxt} (Nash-Moe Grado ${calc.gradeRoman}). Si cruzó la línea media (G-IV), toca ⇄ junto al nivel.`
+                        : `✅ ${newItem.level}: ${sTxt} (Nash-Moe Grade ${calc.gradeRoman}). If it crossed midline (G-IV), tap ⇄ beside the level.`);
                 }
             }
         }
@@ -1461,7 +1739,7 @@
             card.innerHTML = `
                 <div class="bg-cyan-900/35 px-3 py-2 text-sm font-semibold text-cyan-300" data-i18n="mod_7d_rot">7D. Axial Rotation (Nash-Moe / Raimondi)</div>
                 <div class="p-3 bg-gray-900/50 space-y-2">
-                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="rot_sub">Individual Vertebra Measurement (AP • 3 Clicks)</span>
+                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="rot_sub">Any Edge Order (L↔R) + Most Medial Pedicle</span>
 
                     <div class="flex items-center justify-between gap-2 bg-gray-950/80 border border-gray-800 rounded-lg px-2.5 py-1.5">
                         <span class="text-[11px] text-gray-300 font-semibold" data-i18n="rot_lvl_pick">Vertebra to measure:</span>
@@ -1470,7 +1748,7 @@
 
                     <button type="button" id="btn-rot-start" class="tool-btn w-full border border-cyan-500/80 bg-cyan-950/40 rounded px-2 py-2 text-xs text-cyan-200 hover:bg-cyan-800/60 font-bold" data-i18n="rot_btn_start">🌀 Measure Vertebra (3 Clicks)</button>
 
-                    <button type="button" id="btn-rot-chart" class="w-full border border-sky-500 bg-sky-600/25 hover:bg-sky-600 text-sky-200 hover:text-white rounded px-2 py-2 text-xs font-bold transition-colors shadow-lg" data-i18n="rot_btn_chart">📊 Live Rotation Chart (Next to X-Ray)</button>
+                    <button type="button" id="btn-rot-chart" class="w-full border border-sky-500 bg-sky-600/25 hover:bg-sky-600 text-sky-200 hover:text-white rounded px-2 py-2 text-xs font-bold transition-colors shadow-lg" data-i18n="rot_btn_chart">📊 Spine & Rotation Chart (Next to X-Ray)</button>
 
                     <button type="button" id="btn-rot-export" class="w-full border border-emerald-600/70 bg-emerald-950/40 hover:bg-emerald-700 text-emerald-200 hover:text-white rounded px-2 py-1.5 text-[11px] font-bold transition-colors" data-i18n="rot_btn_export">📸 Export / Print AP Comparison</button>
 
@@ -1496,7 +1774,7 @@
                         </div>
 
                         <div class="flex items-center justify-between gap-1.5 pt-0.5">
-                            <button type="button" id="rot-btn-invert" data-i18n="rot_invert" class="flex-1 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 rounded px-2 py-1 text-[10px] font-bold">⇄ Flip L/R</button>
+                            <button type="button" id="rot-btn-invert" data-i18n="rot_invert" class="flex-1 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 rounded px-2 py-1 text-[10px] font-bold">⇄ Flip Global L/R</button>
                             <button type="button" id="rot-btn-clear" data-i18n="rot_clear" class="bg-red-900/60 hover:bg-red-700 text-red-200 border border-red-800 rounded px-2 py-1 text-[10px] font-bold">Clear All</button>
                         </div>
                     </div>
@@ -1684,6 +1962,6 @@
             setLanguage(currentLang);
         }
     } catch (err) {
-        console.warn('Módulo rotacion_axial V2:', err);
+        console.warn('Módulo rotacion_axial V3:', err);
     }
 })();
