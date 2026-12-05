@@ -1,39 +1,82 @@
 // ============================================================================
-// MÓDULO COMPACTO V7 (casa_comercial.js): PEDIDO CASA COMERCIAL (📦) ES / EN
-// Posición corregida: nunca toca la fila del logo; se ubica junto a Informes/Exportar
+// MÓDULO COMPACTO V8 (casa_comercial.js): PEDIDO CASA COMERCIAL (📦) ES / EN
+// - Ubicación limpia junto a Informes/Exportar (nunca toca la fila del logo)
+// - NUEVO V8: Logo propio del cirujano/clínica en la Orden PDF (#8)
+// - NUEVO V8: Perfil rápido e ítems dedicados para VBT / Tethering Anterior (AVBT)
+// - NUEVO V8: Auto-detección de tornillos trazados (incluyendo VBT 1x / 2x)
 // ============================================================================
 (function() {
     try {
         const PRESETS = {
-            deformidad: ['Deformidad / Artrodesis Posterior', 'Deformity / Posterior Fusion', 'Artrodesis Vertebral Posterior / Corrección de Deformidad', 'Posterior Spinal Fusion / Deformity Correction', ['scr_poly','scr_uni','scr_ext','rod_cocr','rod_55','acc_cross','ost_fullset','ost_box','ost_drill','ost_scalpel','bio_graft','eq_ionm','eq_carm','eq_jackson','eq_cellsaver']],
-            degenerativo: ['Degenerativo Lumbar (TLIF / PLIF)', 'Degenerative Lumbar (TLIF / PLIF)', 'Descompresión y Artrodesis Lumbar Posterior (TLIF / PLIF)', 'Lumbar Decompression & Posterior Fusion (TLIF / PLIF)', ['scr_poly','rod_ti','rod_55','ost_fullset','ost_drill','cage_tlif','cage_ti3d','bio_graft','eq_carm','eq_wilson']],
-            alif: ['Abordaje Anterior (ALIF)', 'Anterior Approach (ALIF)', 'Artrodesis Lumbar Intersomática Anterior (ALIF)', 'Anterior Lumbar Interbody Fusion (ALIF)', ['cage_alif','cage_ti3d','cage_antplate','bio_graft','eq_carm','eq_jackson','eq_retractor']],
-            acdf: ['Cervical Anterior (ACDF)', 'Anterior Cervical (ACDF)', 'Discectomía y Artrodesis Cervical Anterior (ACDF)', 'Anterior Cervical Discectomy & Fusion (ACDF)', ['cage_acdf','cage_peek','cage_cervplate','ost_drill','bio_graft','eq_carm','eq_retractor']],
-            trauma: ['Trauma / Fractura Espinal', 'Spine Trauma / Fracture', 'Estabilización y Fijación Espinal Postraumática', 'Post-Traumatic Spinal Stabilization & Fixation', ['scr_poly','scr_mono','scr_ext','rod_ti','rod_55','ost_fullset','eq_carm','eq_jackson']]
+            deformidad: [
+                'Deformidad / Artrodesis Posterior',
+                'Deformity / Posterior Fusion',
+                'Artrodesis Vertebral Posterior / Corrección de Deformidad',
+                'Posterior Spinal Fusion / Deformity Correction',
+                ['scr_poly','scr_uni','scr_ext','rod_cocr','rod_55','acc_cross','ost_fullset','ost_box','ost_drill','ost_scalpel','bio_graft','eq_ionm','eq_carm','eq_jackson','eq_cellsaver']
+            ],
+            vbt: [
+                'Tethering Anterior (VBT / AVBT)',
+                'Anterior Tethering (VBT / AVBT)',
+                'Anclaje Anterior de Cuerpos Vertebrales (VBT / AVBT - Simple o Doble Cuerda)',
+                'Anterior Vertebral Body Tethering (AVBT - Single / Dual Cord)',
+                ['scr_vbt','rod_tether','ost_vbt_set','eq_vats','eq_ionm','eq_carm','eq_retractor']
+            ],
+            degenerativo: [
+                'Degenerativo Lumbar (TLIF / PLIF)',
+                'Degenerative Lumbar (TLIF / PLIF)',
+                'Descompresión y Artrodesis Lumbar Posterior (TLIF / PLIF)',
+                'Lumbar Decompression & Posterior Fusion (TLIF / PLIF)',
+                ['scr_poly','rod_ti','rod_55','ost_fullset','ost_drill','cage_tlif','cage_ti3d','bio_graft','eq_carm','eq_wilson']
+            ],
+            alif: [
+                'Abordaje Anterior (ALIF)',
+                'Anterior Approach (ALIF)',
+                'Artrodesis Lumbar Intersomática Anterior (ALIF)',
+                'Anterior Lumbar Interbody Fusion (ALIF)',
+                ['cage_alif','cage_ti3d','cage_antplate','bio_graft','eq_carm','eq_jackson','eq_retractor']
+            ],
+            acdf: [
+                'Cervical Anterior (ACDF)',
+                'Anterior Cervical (ACDF)',
+                'Discectomía y Artrodesis Cervical Anterior (ACDF)',
+                'Anterior Cervical Discectomy & Fusion (ACDF)',
+                ['cage_acdf','cage_peek','cage_cervplate','ost_drill','bio_graft','eq_carm','eq_retractor']
+            ],
+            trauma: [
+                'Trauma / Fractura Espinal',
+                'Spine Trauma / Fracture',
+                'Estabilización y Fijación Espinal Postraumática',
+                'Post-Traumatic Spinal Stabilization & Fixation',
+                ['scr_poly','scr_mono','scr_ext','rod_ti','rod_55','ost_fullset','eq_carm','eq_jackson']
+            ]
         };
 
         const CAT = [
-            ['1. Tornillos Transpediculares y Fijación', '1. Pedicle Screw & Fixation System', [
+            ['1. Tornillos Transpediculares, VBT y Fijación', '1. Pedicle Screws, VBT & Fixation System', [
                 ['scr_poly', 'Tornillos Poliaxiales', 'Polyaxial Screws'],
                 ['scr_mono', 'Tornillos Monoaxiales', 'Monoaxial Screws'],
                 ['scr_uni', 'Tornillos Uniplanares', 'Uniplanar Screws'],
                 ['scr_ext', 'Tornillos de Tulipa Extendida (Reducción)', 'Extended-Tab Reduction Screws'],
+                ['scr_vbt', 'Tornillos Bicorticales de Cuerpo Vertebral + Grapas (VBT)', 'Vertebral Body Bicortical Screws + Staples (VBT)'],
                 ['scr_fen', 'Tornillos Fenestrados / Cementables (+ Cemento)', 'Fenestrated / Cement-Augmented Screws (+ Cement)'],
                 ['scr_mis', 'Sistema Percutáneo / MIS', 'Percutaneous / MIS System'],
                 ['scr_iliac', 'Tornillos Ilíacos / S2AI', 'Iliac / S2AI Screws'],
                 ['scr_hooks', 'Ganchos Pediculares / Laminares / Transversos', 'Pedicle / Laminar / Transverse Hooks']
             ]],
-            ['2. Barras y Conectores', '2. Rods & Connectors', [
+            ['2. Barras, Cuerdas (VBT) y Conectores', '2. Rods, Tether Cords (VBT) & Connectors', [
                 ['rod_ti', 'Barras de Titanio (Ti)', 'Titanium (Ti) Rods'],
                 ['rod_cocr', 'Barras de Cromo-Cobalto (CoCr)', 'Cobalt-Chromium (CoCr) Rods'],
+                ['rod_tether', 'Cuerda de Polietileno (Tether PET — Simple / Doble)', 'Polyethylene Tether Cord (PET — Single / Dual)'],
                 ['rod_45', 'Diámetro 4.5 / 4.75 mm', '4.5 / 4.75 mm Diameter'],
                 ['rod_55', 'Diámetro 5.5 mm', '5.5 mm Diameter'],
                 ['rod_60', 'Diámetro 6.0 mm', '6.0 mm Diameter'],
                 ['acc_cross', 'Conectores Transversos (Cross-links)', 'Transverse Connectors (Cross-links)'],
                 ['acc_domino', 'Dominós / Conectores / Barras Satélites', 'Dominos / Axial Connectors / Satellite Rods']
             ]],
-            ['3. Instrumental y Osteotomías (Schwab 1–6)', '3. Instrumentation & Osteotomies (Schwab 1–6)', [
+            ['3. Instrumental, VBT y Osteotomías (Schwab 1–6)', '3. Instrumentation, VBT & Osteotomies (Schwab 1–6)', [
                 ['ost_fullset', 'Caja de Columna Completa (Reducción y Desrotación)', 'Full Spine Tray (Reduction & Derotation)'],
+                ['ost_vbt_set', 'Set VBT: Tensor Dinamométrico, Cortador de Cuerda y Guías', 'VBT Set: Tensioner, Cord Cutter & Anterior Guides'],
                 ['ost_box', 'Caja de Osteotomías (Osteótomos, Kerrison, Gubias)', 'Osteotomy Tray (Osteotomes, Kerrison, Rongeurs)'],
                 ['ost_drill', 'Motor / Drill de Alta Velocidad (Corte y Diamante)', 'High-Speed Drill (Cutting & Diamond Burrs)'],
                 ['ost_scalpel', 'BoneScalpel (Bisturí Ultrasónico)', 'BoneScalpel (Ultrasonic Bone Cutter)'],
@@ -59,6 +102,7 @@
             ['5. Equipos de Quirófano', '5. Operating Room Equipment', [
                 ['eq_ionm', 'Neuromonitoreo Intraoperatorio (IONM)', 'Intraoperative Neuromonitoring (IONM)'],
                 ['eq_carm', 'Arco en C / Fluoroscopia', 'C-Arm / Fluoroscopy'],
+                ['eq_vats', 'Toracoscopio (VATS) + Intubación Selectiva (VBT)', 'Thoracoscope (VATS) + Single-Lung Ventilation (VBT)'],
                 ['eq_jackson', 'Mesa Radiolúcida Tipo Jackson', 'Radiolucent Jackson Table'],
                 ['eq_wilson', 'Marco de Wilson', 'Wilson Frame'],
                 ['eq_retractor', 'Separador Tubular / Retractor Anterior o Cervical', 'Tubular / Anterior or Cervical Retractor'],
@@ -77,7 +121,7 @@
                 clear: 'Limpiar casillas',
                 data: 'Datos de la Cirugía y Distribuidor',
                 f: ['Casa Comercial / Distribuidor', 'Clínica / Hospital y Fecha', 'Cirujano Solicitante', 'Paciente (Ref. / Edad)', 'Procedimiento Planificado', 'Niveles a Instrumentar', 'Cant. Estimada Tornillos / Cajas', '6. Especificaciones Adicionales'],
-                ph: ['Ej. Medtronic / DePuy / Distribuidor', 'Ej. Clínica • Fecha Qx', 'Dr. Nombre y Apellido', 'Iniciales / Edad', 'Ej. Artrodesis Posterior T4-L4', 'Ej. T4-L4 / L4-S1', 'Ej. 16 tornillos, 2 barras', 'Set de rescate, doblador in situ, ángulos...'],
+                ph: ['Ej. Medtronic / DePuy / ZimVie / Distribuidor', 'Ej. Clínica • Fecha Qx', 'Dr. Nombre y Apellido', 'Iniciales / Edad', 'Ej. Artrodesis Posterior T4-L4 / VBT T10-L3', 'Ej. T4-L4 / T10-L3', 'Ej. 11 tornillos VBT (6 niveles), doble cuerda', 'Set de rescate, doblador in situ, ángulos...'],
                 ready: 'Listo para generar orden.',
                 wa: '📋 Copiar para WhatsApp',
                 pdf: '🖨️ Generar Orden PDF',
@@ -101,7 +145,7 @@
                 clear: 'Clear selection',
                 data: 'Surgery & Vendor Information',
                 f: ['Vendor / Distributor', 'Hospital / Facility & Date', 'Attending Surgeon', 'Patient (Ref. / Age)', 'Planned Procedure', 'Instrumented Levels', 'Est. Screws / Cages Qty', '6. Additional Specifications'],
-                ph: ['e.g., Medtronic / DePuy / Vendor', 'e.g., Hospital • Surgery Date', 'Dr. Full Name', 'Initials / Age', 'e.g., Posterior Fusion T4-L4', 'e.g., T4-L4 / L4-S1', 'e.g., 16 screws, 2 rods', 'Salvage set, in-situ benders, cage angles...'],
+                ph: ['e.g., Medtronic / DePuy / ZimVie / Vendor', 'e.g., Hospital • Surgery Date', 'Dr. Full Name', 'Initials / Age', 'e.g., Posterior Fusion T4-L4 / VBT T10-L3', 'e.g., T4-L4 / T10-L3', 'e.g., 11 VBT screws (6 levels), dual cord', 'Salvage set, in-situ benders, cage angles...'],
                 ready: 'Ready to generate order.',
                 wa: '📋 Copy for WhatsApp',
                 pdf: '🖨️ Generate PDF Order',
@@ -122,7 +166,7 @@
 
         function hookLang() {
             try {
-                if (typeof window.setLanguage === 'function' && !window.setLanguage.__spV7) {
+                if (typeof window.setLanguage === 'function' && !window.setLanguage.__spV8) {
                     const orig = window.setLanguage;
                     const wrap = function(lang) {
                         const r = orig.apply(this, arguments);
@@ -130,7 +174,7 @@
                         document.dispatchEvent(new CustomEvent('sp-lang-sync'));
                         return r;
                     };
-                    wrap.__spV7 = true;
+                    wrap.__spV8 = true;
                     window.setLanguage = wrap;
                 }
             } catch (e) {}
@@ -156,12 +200,64 @@
         }
 
         function esc(s) {
-            return String(s || '').replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"');
+            return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
         }
 
         function val(id) {
             const el = document.getElementById(id);
             return el && el.value ? el.value.trim() : '';
+        }
+
+        // Auto-detectar perfil guardado + tornillos/VBT trazados en pantalla
+        function detectCurrentConstructSummary(isEn) {
+            const info = {
+                surgeon: localStorage.getItem('sp_surgeon') || '',
+                hospital: localStorage.getItem('sp_clinic') || '',
+                patient: '',
+                qtyText: '',
+                hasVbt: false
+            };
+
+            try {
+                const c = window._spPatientCache || {};
+                const patName = c.name || (document.getElementById('pdf-pat-name') ? document.getElementById('pdf-pat-name').value.trim() : '');
+                const patAge  = c.age  || (document.getElementById('pdf-pat-age') ? document.getElementById('pdf-pat-age').value.trim() : '');
+                if (patName || patAge) {
+                    info.patient = [patName, patAge].filter(Boolean).join(' • ');
+                }
+
+                const curMeas = (typeof measurements !== 'undefined' && Array.isArray(measurements)) ? measurements : [];
+                const rods = curMeas.filter(function(m) { return m.type === 'rod' && m.points && m.points.length >= 2; });
+                if (rods.length > 0) {
+                    const postRods = rods.filter(function(r) { return r.subType !== 'vbt_ap' && r.subType !== 'vbt_lat'; });
+                    const vbtRods  = rods.filter(function(r) { return r.subType === 'vbt_ap' || r.subType === 'vbt_lat'; });
+                    const parts = [];
+
+                    if (postRods.length > 0) {
+                        const sc = postRods.reduce(function(a, r) { return a + r.points.length; }, 0);
+                        parts.push(isEn ? (sc + ' pedicle screws, ' + postRods.length + ' rod(s)') : (sc + ' tornillos transpediculares, ' + postRods.length + ' barra(s)'));
+                    }
+                    if (vbtRods.length > 0) {
+                        info.hasVbt = true;
+                        let lvls = 0, vsc = 0, dual = false;
+                        vbtRods.forEach(function(r) {
+                            lvls += r.points.length;
+                            for (let i = 0; i < r.points.length; i++) {
+                                const p = (r.screwProps && r.screwProps[i]) ? r.screwProps[i] : null;
+                                const cnt = (p && (p.count === 1 || p.count === 2)) ? p.count : (r.vbtDefaultCount || 2);
+                                if (cnt === 2) dual = true;
+                                vsc += cnt;
+                            }
+                        });
+                        parts.push(isEn
+                            ? (vsc + ' VBT bicortical screws (' + lvls + ' levels, ' + (dual ? 'dual cord' : 'single cord') + ')')
+                            : (vsc + ' tornillos bicorticales VBT (' + lvls + ' niveles, ' + (dual ? 'doble cuerda' : 'cuerda simple') + ')'));
+                    }
+                    info.qtyText = parts.join(' + ');
+                }
+            } catch (e) {}
+
+            return info;
         }
 
         function buildModal(force) {
@@ -208,7 +304,7 @@
             modal.className = (wasOpen ? '' : 'hidden ') + 'fixed inset-0 bg-black/85 flex items-center justify-center p-2.5 sm:p-4 backdrop-blur-sm';
             modal.innerHTML =
                 '<div class="bg-gray-900 border-2 border-amber-500/80 rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-xs text-gray-200" onclick="event.stopPropagation()">' +
-                '<div class="flex justify-between items-center bg-gray-950 px-4 py-3 border-b border-gray-800 shrink-0"><div class="flex items-center space-x-2"><span class="text-base">📦</span><div><h3 class="text-amber-400 font-bold text-sm">' + esc(L.title) + '</h3><p class="text-[10px] text-gray-400">' + esc(L.sub) + '</p></div></div><button type="button" id="cc-x" class="text-gray-300 bg-gray-800 rounded px-2.5 py-1 font-bold">×</button></div>' +
+                '<div class="flex justify-between items-center bg-gray-950 px-4 py-3 border-b border-gray-800 shrink-0"><div class="flex items-center space-x-2"><span class="text-base">📦</span><div><h3 class="text-amber-400 font-bold text-sm">' + esc(L.title) + '</h3><p class="text-[10px] text-gray-400">' + esc(L.sub) + '</p></div></div><button type="button" id="cc-x" class="text-gray-300 bg-gray-800 rounded px-2.5 py-1 font-bold">&times;</button></div>' +
                 '<div class="p-3.5 overflow-y-auto space-y-3 flex-1">' +
                 '<div class="space-y-1.5"><div class="flex justify-between items-center"><span class="text-[10px] font-bold uppercase text-amber-400">' + esc(L.presets) + '</span><button type="button" id="cc-clr" class="text-[10px] text-gray-400 underline">' + esc(L.clear) + '</button></div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">' + pBtns + '</div></div>' +
                 '<div class="bg-gray-800/60 border border-gray-700 rounded-lg p-3 space-y-2"><div class="text-xs font-bold text-amber-400">' + esc(L.data) + '</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + fieldsHtml + '</div></div>' +
@@ -305,16 +401,23 @@
         function genPDF() {
             const d = getOrder();
             const lb = d.L.pdfLbl;
+            const logoDataUrl = localStorage.getItem('sp_clinic_logo') || '';
+
             const secs = d.sections.map(function(s) {
-                return '<div style="border:1px solid #cbd5e1;border-radius:6px;padding:9px 12px;margin-bottom:10px;break-inside:avoid"><div style="font-size:12px;font-weight:800;color:#0369a1;border-bottom:1px solid #e2e8f0;padding-bottom:4px;margin-bottom:6px">' + esc(s.title) + '</div><ul style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;font-size:11.5px">' + s.items.map(function(it) { return '<li>☑ ' + esc(it) + '</li>'; }).join('') + '</ul></div>';
+                return '<div style="border:1px solid #cbd5e1;border-radius:6px;padding:9px 12px;margin-bottom:10px;break-inside:avoid;page-break-inside:avoid"><div style="font-size:12px;font-weight:800;color:#0369a1;border-bottom:1px solid #e2e8f0;padding-bottom:4px;margin-bottom:6px">' + esc(s.title) + '</div><ul style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;font-size:11.5px">' + s.items.map(function(it) { return '<li>☑ ' + esc(it) + '</li>'; }).join('') + '</ul></div>';
             }).join('');
-            const html = '<!DOCTYPE html><html lang="' + d.lang + '"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpinePlan Pro</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#0f172a;margin:0;padding:16px}table{width:100%;border-collapse:collapse;margin-bottom:12px;font-size:11.5px}td{border:1px solid #cbd5e1;padding:6px 8px}.lb{font-weight:700;background:#f1f5f9;width:22%}@media(max-width:600px){ul{grid-template-columns:1fr!important}}@media print{button{display:none!important}}</style></head><body><div style="max-width:800px;margin:0 auto">' +
+
+            const logoTag = logoDataUrl
+                ? '<img src="' + logoDataUrl + '" alt="Logo" style="max-height:44px;max-width:115px;object-fit:contain;margin-left:10px">'
+                : '';
+
+            const html = '<!DOCTYPE html><html lang="' + d.lang + '"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpinePlan Pro</title><style>*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}body{font-family:Arial,sans-serif;color:#0f172a;margin:0;padding:16px}table{width:100%;border-collapse:collapse;margin-bottom:12px;font-size:11.5px}td{border:1px solid #cbd5e1;padding:6px 8px}.lb{font-weight:700;background:#f1f5f9;width:22%}@media(max-width:600px){ul{grid-template-columns:1fr!important}}@media print{button{display:none!important}}</style></head><body><div style="max-width:800px;margin:0 auto">' +
                 '<button onclick="window.print()" style="display:block;margin:0 auto 12px;background:#059669;color:#fff;border:none;border-radius:6px;padding:9px 16px;font-weight:700;cursor:pointer">' + esc(d.L.pdfBtn) + '</button>' +
-                '<div style="display:flex;justify-content:space-between;border-bottom:2px solid #0284c7;padding-bottom:8px;margin-bottom:12px"><div><h2 style="margin:0;color:#0284c7">SpinePlan Pro</h2><div style="font-size:11px;font-weight:700;color:#334155">' + esc(d.L.pdfSub) + '</div></div><div style="text-align:right;font-size:11px"><div><strong>' + esc(lb[0]) + '</strong> ' + esc(d.date) + '</div>' + (d.vendor ? '<div><strong>' + esc(lb[1]) + '</strong> ' + esc(d.vendor) + '</div>' : '') + '</div></div>' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0284c7;padding-bottom:8px;margin-bottom:12px;gap:10px"><div><h2 style="margin:0;color:#0284c7">SpinePlan Pro</h2><div style="font-size:11px;font-weight:700;color:#334155">' + esc(d.L.pdfSub) + '</div></div><div style="display:flex;align-items:center"><div style="text-align:right;font-size:11px"><div><strong>' + esc(lb[0]) + '</strong> ' + esc(d.date) + '</div>' + (d.vendor ? '<div><strong>' + esc(lb[1]) + '</strong> ' + esc(d.vendor) + '</div>' : '') + '</div>' + logoTag + '</div></div>' +
                 '<table><tr><td class="lb">' + esc(lb[2]) + '</td><td>' + esc(d.surgeon || '—') + '</td><td class="lb">' + esc(lb[3]) + '</td><td>' + esc(d.hospital || '—') + '</td></tr><tr><td class="lb">' + esc(lb[4]) + '</td><td>' + esc(d.patient || '—') + '</td><td class="lb">' + esc(lb[5]) + '</td><td>' + esc(d.levels || '—') + '</td></tr><tr><td class="lb">' + esc(lb[6]) + '</td><td colspan="3">' + esc(d.proc || '—') + '</td></tr>' + (d.qty ? '<tr><td class="lb">' + esc(lb[7]) + '</td><td colspan="3">' + esc(d.qty) + '</td></tr>' : '') + '</table>' +
                 secs +
                 (d.notes ? '<div style="border:1px solid #cbd5e1;border-radius:6px;padding:9px 12px;font-size:11.5px;white-space:pre-wrap"><strong>' + esc(lb[8]) + '</strong><br>' + esc(d.notes) + '</div>' : '') +
-                '<div style="display:flex;gap:24px;margin-top:26px;font-size:11px;text-align:center"><div style="flex:1;border-top:1px solid #475569;padding-top:6px"><strong>' + esc(d.surgeon || 'SpinePlan Pro') + '</strong><br>' + esc(lb[9]) + '</div><div style="flex:1;border-top:1px solid #475569;padding-top:6px"><strong>' + esc(d.vendor || '—') + '</strong><br>' + esc(lb[10]) + '</div></div>' +
+                '<div style="display:flex;gap:24px;margin-top:26px;font-size:11px;text-align:center;break-inside:avoid;page-break-inside:avoid"><div style="flex:1;border-top:1px solid #475569;padding-top:6px"><strong>' + esc(d.surgeon || 'SpinePlan Pro') + '</strong><br>' + esc(lb[9]) + '</div><div style="flex:1;border-top:1px solid #475569;padding-top:6px"><strong>' + esc(d.vendor || '—') + '</strong><br>' + esc(lb[10]) + '</div></div>' +
                 '<div style="margin-top:14px;font-size:9px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:6px">' + esc(d.L.foot) + '</div></div></body></html>';
             const w = window.open('', '_blank');
             if (!w) { alert(d.L.blocked); return; }
@@ -323,6 +426,18 @@
 
         window.openCommercialOrderModal = function() {
             buildModal(false);
+            const isEn = getLang() === 'en';
+            const detected = detectCurrentConstructSummary(isEn);
+
+            const docEl = document.getElementById('cc-surgeon');
+            if (docEl && !docEl.value && detected.surgeon) docEl.value = detected.surgeon;
+            const hospEl = document.getElementById('cc-hospital');
+            if (hospEl && !hospEl.value && detected.hospital) hospEl.value = detected.hospital;
+            const patEl = document.getElementById('cc-patient');
+            if (patEl && !patEl.value && detected.patient) patEl.value = detected.patient;
+            const qtyEl = document.getElementById('cc-qty');
+            if (qtyEl && !qtyEl.value && detected.qtyText) qtyEl.value = detected.qtyText;
+
             const m = document.getElementById('sp-commercial-modal');
             if (m) m.classList.remove('hidden');
         };
@@ -351,27 +466,23 @@
             return null;
         }
 
-        // Ubicar el botón de Informes / Guardar y Exportar dentro de la fila de herramientas
         function findReportButton(toolbar) {
             const btns = Array.from(toolbar.querySelectorAll('button')).filter(function(b) {
                 return b.id !== 'btn-top-commercial' && b.id !== 'btn-top-legal' && b.id !== 'btn-top-help';
             });
 
-            // 1. Botón de Informe / Reporte / PDF
             let target = btns.find(function(b) {
                 const meta = [b.id, b.title, b.getAttribute('onclick'), b.getAttribute('aria-label'), b.textContent].join(' ').toLowerCase();
                 return meta.indexOf('report') !== -1 || meta.indexOf('informe') !== -1 || meta.indexOf('pdf') !== -1;
             });
             if (target) return target;
 
-            // 2. Botón de Guardar / Exportar
             target = btns.find(function(b) {
                 const meta = [b.id, b.title, b.getAttribute('onclick'), b.getAttribute('aria-label'), b.textContent].join(' ').toLowerCase();
                 return meta.indexOf('export') !== -1 || meta.indexOf('guardar') !== -1 || meta.indexOf('save') !== -1;
             });
             if (target) return target;
 
-            // 3. Botón verde de exportación en la barra (excluyendo Pre-Op / Post-Op)
             target = btns.find(function(b) {
                 const txt = (b.textContent || '').toLowerCase();
                 if (txt.indexOf('pre-op') !== -1 || txt.indexOf('post-op') !== -1) return false;
@@ -441,6 +552,6 @@
         window.addEventListener('load', function() { injectButtons(); setTimeout(injectButtons, 500); setTimeout(injectButtons, 1500); });
         injectButtons();
     } catch (err) {
-        console.error('casa_comercial V7:', err);
+        console.error('casa_comercial V8:', err);
     }
 })();

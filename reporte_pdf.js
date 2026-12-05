@@ -1,8 +1,9 @@
 // ============================================================================
-// ACTUALIZACIÓN 4 V6 (reporte_pdf.js): REPORTE QUIRÚRGICO PDF PRO
+// ACTUALIZACIÓN 4 V7 (reporte_pdf.js): REPORTE QUIRÚRGICO PDF PRO
 // - Separación estricta BASE (Pre-Op) vs LOGRADO (Post-Op medido)
 // - Semáforo clínico (#2) + Logo y Perfil del Cirujano (#8)
 // - Perfil Sagital Teórico (Roussouly) y GAP Score automático (#9)
+// - NUEVO V7: Conteo exacto de VBT (1x / 2x por nivel) + Plantillas rápidas de Plan Quirúrgico (#3)
 // ============================================================================
 
 (function() {
@@ -19,6 +20,7 @@
             pdf_logo_btn: "🖼️ Upload Logo",
             pdf_logo_rm: "Remove",
             pdf_not_lbl: "Surgical Plan & Clinical Notes (ARS / Chart):",
+            pdf_tpl_lbl: "Quick Clinical Templates:",
             pdf_gen_btn: "🖨️ Generate Printable / Save as PDF Report"
         });
         Object.assign(I18N.es, {
@@ -31,9 +33,55 @@
             pdf_logo_btn: "🖼️ Subir Logo",
             pdf_logo_rm: "Quitar",
             pdf_not_lbl: "Plan Quirúrgico y Notas Clínicas (Historia / ARS):",
+            pdf_tpl_lbl: "Plantillas Rápidas de Plan Quirúrgico:",
             pdf_gen_btn: "🖨️ Generar Vista de Impresión / Guardar PDF"
         });
     }
+
+    const PLAN_TEMPLATES = [
+        {
+            id: 'deformidad',
+            lblEs: 'Deformidad / EIA',
+            lblEn: 'Deformity / AIS',
+            es: 'Plan quirúrgico: Artrodesis vertebral posterior instrumentada con tornillos transpediculares y barras moldeadas según perfil sagital teórico (restauración de lordosis lumbar, balance T4-L1 y alineación coronal). Osteotomías de liberación posterior según rigidez de la curva bajo neuromonitoreo intraoperatorio (IONM).',
+            en: 'Surgical plan: Posterior instrumented spinal fusion with pedicle screws and contoured rods targeting the theoretical sagittal profile (lumbar lordosis restoration, T4-L1 alignment, and coronal correction). Posterior release osteotomies as needed under intraoperative neuromonitoring (IONM).'
+        },
+        {
+            id: 'vbt',
+            lblEs: 'VBT / Tethering',
+            lblEn: 'VBT / Tethering',
+            es: 'Plan quirúrgico: Anclaje anterior de cuerpos vertebrales (VBT / AVBT) sin fusión mediante abordaje toracoscópico/mini-toracotomía lateral en la convexidad de la curva. Colocación de tornillos bicorticales con grapas corticales (montaje simple/doble cuerda de polietileno) y tensionado progresivo para corrección coronal preservando movilidad segmentaria.',
+            en: 'Surgical plan: Non-fusion Anterior Vertebral Body Tethering (AVBT) via lateral thoracoscopic/mini-thoracotomy approach on the curve convexity. Placement of bicortical vertebral body screws with cortical staples (single/dual polyethylene tether) and sequential tensioning for coronal correction while preserving motion.'
+        },
+        {
+            id: 'degenerativo',
+            lblEs: 'Degenerativo Lumbar',
+            lblEn: 'Degenerative Lumbar',
+            es: 'Plan quirúrgico: Descompresión neural segmentaria, artrodesis intersomática (TLIF / ALIF / XLIF) con cajas lordóticas para restauración de altura discal y lordosis L4-S1, complementada con fijación posterior con tornillos transpediculares y barras.',
+            en: 'Surgical plan: Segmental neural decompression and interbody fusion (TLIF / ALIF / XLIF) with lordotic cages to restore disc height and L4-S1 lordosis, supplemented with posterior pedicle screw and rod fixation.'
+        },
+        {
+            id: 'sagital',
+            lblEs: 'Desbalance Sagital',
+            lblEn: 'Sagittal Imbalance',
+            es: 'Plan quirúrgico: Reconstrucción y realineación espinopélvica para corrección de desbalance sagital positivo severo (mismatch PI-LL y T4-L1). Osteotomía correctiva (Schwab) + fijación espinopélvica estable según perfil teórico de Roussouly y optimización del GAP Score.',
+            en: 'Surgical plan: Spinopelvic realignment and reconstruction for severe positive sagittal imbalance (PI-LL and T4-L1 mismatch). Corrective Schwab osteotomy with stable spinopelvic fixation guided by theoretical Roussouly profile and GAP Score optimization.'
+        },
+        {
+            id: 'trauma',
+            lblEs: 'Trauma / Fractura',
+            lblEn: 'Trauma / Fracture',
+            es: 'Plan quirúrgico: Reducción indirecta y estabilización espinal posterior con tornillos transpediculares (incluyendo fijación segmentaria/intermedia según estabilidad) para restauración de altura vertebral, corrección de cifosis postraumática y protección neurológica.',
+            en: 'Surgical plan: Indirect reduction and posterior spinal stabilization with pedicle screws (including intermediate/segmental fixation as indicated) to restore vertebral height, correct post-traumatic kyphosis, and protect neural elements.'
+        },
+        {
+            id: 'cervical',
+            lblEs: 'Cervical (ACDF)',
+            lblEn: 'Cervical (ACDF)',
+            es: 'Plan quirúrgico: Discectomía cervical anterior y descompresión medular/radicular (ACDF) con colocación de caja intersomática lordótica y placa cervical anterior bloqueada para restauración de lordosis cervical (C2-C7) y estabilidad segmentaria.',
+            en: 'Surgical plan: Anterior cervical discectomy and neural decompression (ACDF) with lordotic interbody cage and locked anterior cervical plate to restore cervical lordosis (C2-C7) and segmental stability.'
+        }
+    ];
 
     function escapeHtml(str) {
         return String(str || '')
@@ -64,6 +112,7 @@
         const excludedIds = new Set([
             'imageLoader', 'sw-angle-input', 'sw-angle-slider',
             'sl-rx-bright', 'sl-rx-contrast', 'imp-cor-slider',
+            'imp-slen-slider', 'imp-show-labels',
             'pdf-pat-name', 'pdf-pat-id', 'pdf-pat-age',
             'pdf-surgeon-name', 'pdf-clinic-name', 'pdf-logo-input'
         ]);
@@ -83,6 +132,7 @@
             !el.id.startsWith('sl-') &&
             !el.id.startsWith('imp-') &&
             !el.id.startsWith('cc-') &&
+            !el.id.startsWith('sp-') &&
             el.type !== 'file' && el.type !== 'range' && el.type !== 'checkbox' && el.type !== 'hidden'
         );
     }
@@ -170,7 +220,7 @@
     }
 
     document.addEventListener('input', function(e) {
-        if (e.target && e.target.tagName === 'INPUT' && !e.target.id.startsWith('pdf-') && !e.target.id.startsWith('cc-')) {
+        if (e.target && e.target.tagName === 'INPUT' && !e.target.id.startsWith('pdf-') && !e.target.id.startsWith('cc-') && !e.target.id.startsWith('sp-')) {
             scanAndClassifyPatientInputs();
         }
     }, true);
@@ -193,7 +243,7 @@
         const num = parseNumeric(rawVal);
         if (isNaN(num)) return null;
 
-        let level = null; // 'ok' | 'warn' | 'bad'
+        let level = null;
         const hasPi = !isNaN(parseNumeric(piVal));
         const pi = parseNumeric(piVal);
 
@@ -245,10 +295,9 @@
         let roussouly = null;
         if (!isNaN(pi)) {
             if (pi < 45) {
-                const sub = (!isNaN(ss) && ss >= 35)
+                roussouly = (!isNaN(ss) && ss >= 35)
                     ? (isEs ? 'Tipo 3 (Antevertido / PI bajo)' : 'Type 3 (Anteverted / Low PI)')
                     : (isEs ? 'Tipo 1 o Tipo 2 (PI bajo < 45°)' : 'Type 1 or Type 2 (Low PI < 45°)');
-                roussouly = sub;
             } else if (pi <= 60) {
                 roussouly = isEs ? 'Tipo 3 (PI intermedio 45°–60°)' : 'Type 3 (Intermediate PI 45°–60°)';
             } else {
@@ -298,7 +347,56 @@
         return { roussouly, gap: { score, label, bg, color }, missing: [] };
     }
 
-    // 3. GESTIÓN DE LOGO PROPIO DEL CIRUJANO / CLÍNICA (#8)
+    // 3. CONTEO EXACTO DE INSTRUMENTACIÓN (TORNILLOS POSTERIORES + VBT 1x / 2x)
+    function summarizeInstrumentation(measList, isEs) {
+        const allRods = (Array.isArray(measList) ? measList : []).filter(m => m.type === 'rod' && m.points && m.points.length >= 2);
+        if (!allRods.length) {
+            return isEs ? 'Sin instrumentación trazada' : 'No instrumentation traced';
+        }
+
+        const postRods = allRods.filter(r => r.subType !== 'vbt_ap' && r.subType !== 'vbt_lat');
+        const vbtRods  = allRods.filter(r => r.subType === 'vbt_ap' || r.subType === 'vbt_lat');
+        const parts = [];
+
+        if (postRods.length > 0) {
+            const postScrews = postRods.reduce((acc, r) => acc + r.points.length, 0);
+            parts.push(
+                `${postRods.length} ${isEs ? 'barra(s)' : 'rod(s)'} | ${postScrews} ${isEs ? 'tornillos transpediculares' : 'pedicle screws'}`
+            );
+        }
+
+        if (vbtRods.length > 0) {
+            let vbtLevels = 0;
+            let vbtScrews = 0;
+            let hasDual = false;
+            vbtRods.forEach(r => {
+                vbtLevels += r.points.length;
+                for (let i = 0; i < r.points.length; i++) {
+                    const p = (r.screwProps && r.screwProps[i]) ? r.screwProps[i] : null;
+                    const cnt = (p && (p.count === 1 || p.count === 2)) ? p.count : (r.vbtDefaultCount || 2);
+                    if (cnt === 2) hasDual = true;
+                    vbtScrews += cnt;
+                }
+            });
+            const cordTag = hasDual
+                ? (isEs ? 'Doble Cuerda' : 'Dual-Cord')
+                : (isEs ? 'Cuerda Simple' : 'Single-Cord');
+            parts.push(
+                `${isEs ? 'VBT Anterior' : 'Anterior VBT'} (${cordTag}): ${vbtLevels} ${isEs ? 'niveles' : 'levels'} | ${vbtScrews} ${isEs ? 'tornillos bicorticales' : 'bicortical screws'}`
+            );
+        }
+
+        if (window.coronalCorrPct > 0) {
+            const corTag = vbtRods.length > 0
+                ? (isEs ? `Tensión VBT / Reducción AP: ${window.coronalCorrPct}%` : `VBT Tension / AP Correction: ${window.coronalCorrPct}%`)
+                : (isEs ? `Reducción AP: ${window.coronalCorrPct}%` : `AP Reduction: ${window.coronalCorrPct}%`);
+            parts.push(corTag);
+        }
+
+        return parts.join(' • ');
+    }
+
+    // 4. GESTIÓN DE LOGO PROPIO DEL CIRUJANO / CLÍNICA (#8)
     function refreshLogoPreview() {
         const prev = document.getElementById('pdf-logo-preview');
         const rmBtn = document.getElementById('pdf-logo-remove');
@@ -353,7 +451,15 @@
         reader.readAsDataURL(file);
     }
 
-    // 4. AGREGAR BOTÓN 📄 EN LA BARRA SUPERIOR Y DENTRO DEL MODAL DE GUARDADO
+    function refreshTemplateButtons() {
+        const isEs = (typeof currentLang === 'string' && currentLang === 'es');
+        document.querySelectorAll('[data-pdf-tpl]').forEach(btn => {
+            const tpl = PLAN_TEMPLATES.find(x => x.id === btn.getAttribute('data-pdf-tpl'));
+            if (tpl) btn.innerText = '⚡ ' + (isEs ? tpl.lblEs : tpl.lblEn);
+        });
+    }
+
+    // 5. AGREGAR BOTÓN 📄 EN LA BARRA SUPERIOR Y DENTRO DEL MODAL DE GUARDADO
     function injectPdfButtons() {
         const existingTopBtn = document.getElementById('btn-top-pdf');
         if (existingTopBtn) {
@@ -383,10 +489,18 @@
                 container.appendChild(b);
             }
         }
+        refreshTemplateButtons();
     }
 
-    // 5. MODAL DE CONFIGURACIÓN DEL REPORTE CLÍNICO
+    // 6. MODAL DE CONFIGURACIÓN DEL REPORTE CLÍNICO
     const mainContainer = document.getElementById('canvas-container') || document.body;
+    const oldPdfModal = document.getElementById('pdf-report-modal');
+    if (oldPdfModal) oldPdfModal.remove();
+
+    const tplBtnsHtml = PLAN_TEMPLATES.map(tpl =>
+        `<button type="button" data-pdf-tpl="${tpl.id}" class="bg-gray-800 hover:bg-emerald-700 text-gray-200 hover:text-white border border-gray-700 hover:border-emerald-400 rounded px-2 py-1 text-[10px] font-bold transition-colors">⚡ ${escapeHtml(tpl.lblEs)}</button>`
+    ).join('');
+
     const pdfModal = document.createElement('div');
     pdfModal.id = 'pdf-report-modal';
     pdfModal.className = 'hidden fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm';
@@ -422,8 +536,12 @@
                         <img id="pdf-logo-preview" src="" alt="Logo" class="hidden h-8 max-w-[110px] object-contain bg-white rounded px-1 py-0.5 ml-auto">
                     </div>
                 </div>
-                <div>
-                    <label class="block text-[11px] text-gray-400 font-bold mb-1" data-i18n="pdf_not_lbl">Plan Quirúrgico y Notas Clínicas (Historia / ARS):</label>
+                <div class="space-y-1.5">
+                    <label class="block text-[11px] text-gray-400 font-bold" data-i18n="pdf_not_lbl">Plan Quirúrgico y Notas Clínicas (Historia / ARS):</label>
+                    <div class="space-y-1">
+                        <span class="block text-[10px] text-emerald-400/90 font-semibold" data-i18n="pdf_tpl_lbl">Plantillas Rápidas de Plan Quirúrgico:</span>
+                        <div class="flex flex-wrap gap-1">${tplBtnsHtml}</div>
+                    </div>
                     <textarea id="pdf-surg-notes" rows="3" placeholder="Ej: Artrodesis vertebral posterior + Osteotomías correctivas tipo Schwab..." class="w-full bg-gray-800 border border-gray-600 rounded px-2.5 py-1.5 text-white focus:outline-none focus:border-emerald-500"></textarea>
                 </div>
             </div>
@@ -431,6 +549,17 @@
         </div>
     `;
     mainContainer.appendChild(pdfModal);
+
+    pdfModal.querySelectorAll('[data-pdf-tpl]').forEach(btn => {
+        btn.onclick = function() {
+            const tpl = PLAN_TEMPLATES.find(x => x.id === btn.getAttribute('data-pdf-tpl'));
+            const ta = document.getElementById('pdf-surg-notes');
+            if (tpl && ta) {
+                const isEs = (typeof currentLang === 'string' && currentLang === 'es');
+                ta.value = isEs ? tpl.es : tpl.en;
+            }
+        };
+    });
 
     document.getElementById('pdf-logo-trigger').onclick = function() {
         document.getElementById('pdf-logo-input').click();
@@ -459,10 +588,11 @@
         document.getElementById('pdf-surgeon-name').value = localStorage.getItem('sp_surgeon') || '';
         document.getElementById('pdf-clinic-name').value  = localStorage.getItem('sp_clinic')  || '';
         refreshLogoPreview();
+        refreshTemplateButtons();
         document.getElementById('pdf-report-modal').classList.remove('hidden');
     };
 
-    // 6. CAPTURAR IMAGEN LIMPIA Y GENERAR REPORTE TAMAÑO CARTA
+    // 7. CAPTURAR IMAGEN LIMPIA Y GENERAR REPORTE TAMAÑO CARTA
     function captureStageDataURL(stKey) {
         let sData = (stKey === currentStage)
             ? { bgImage, measurements, gazeDirection, cmPerPx: window.cmPerPx, ostSimActive: window.ostSimActive }
@@ -585,13 +715,8 @@
             ? `${osts.length} ${isEs ? 'corte(s)' : 'cut(s)'} (Σα = ${totalOstDeg}° | ${osts.map(o => `${o.title}: ${Math.round(computeOsteotomyGeometry(o, true).deg)}°`).join(', ')})`
             : (isEs ? 'Sin osteotomías registradas' : 'No osteotomies recorded');
 
-        const postRods = postMeas.filter(m => m.type === 'rod' && m.points && m.points.length >= 2);
-        const preRods  = preMeas.filter(m => m.type === 'rod' && m.points && m.points.length >= 2);
-        const rods = postRods.length > 0 ? postRods : preRods;
-        const totalScrews = rods.reduce((acc, r) => acc + r.points.length, 0);
-        const rodSummary = rods.length > 0
-            ? `${rods.length} ${isEs ? 'barra(s)' : 'rod(s)'} | ${totalScrews} ${isEs ? 'tornillos transpediculares' : 'pedicle screws'}${window.coronalCorrPct > 0 ? ` | Reducción AP: ${window.coronalCorrPct}%` : ''}`
-            : (isEs ? 'Sin instrumentación trazada' : 'No rods traced');
+        const hasPostRods = postMeas.some(m => m.type === 'rod' && m.points && m.points.length >= 2);
+        const rodSummary = summarizeInstrumentation(hasPostRods ? postMeas : preMeas, isEs);
 
         const imgPre = captureStageDataURL('pre');
         const imgPost = captureStageDataURL('post');
@@ -702,7 +827,7 @@
                         <div>${escapeHtml(ostSummary)}</div>
                     </div>
                     <div class="box-sec sp-keep-together">
-                        <div class="box-title">${isEs ? 'Instrumentación (Tornillos y Barras)' : 'Construct (Pedicle Screws & Rods)'}</div>
+                        <div class="box-title">${isEs ? 'Instrumentación (Tornillos, Barras y VBT)' : 'Construct (Screws, Rods & VBT)'}</div>
                         <div>${escapeHtml(rodSummary)}</div>
                     </div>
                     <div class="box-sec">
