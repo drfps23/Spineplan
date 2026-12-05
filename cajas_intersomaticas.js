@@ -1,34 +1,35 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V1 (cajas_intersomaticas.js): CAJAS INTERSOMÁTICAS PRO
-// - Abordajes: TLIF / PLIF, ALIF, XLIF / OLIF y ACDF (Lateral Sagital y AP)
-// - Materiales realistas: Titanio Poroso 3D y PEEK con pines radiopacos de tantalio
-// - Altura (mm), profundidad/ancho (mm), ángulo lordótico (0°–25°) y rotación libre
-// - Proyección biomecánica segmentaria limpia (L4-S1, L1-S1, C2-C7) SIN cortar ni deformar la Rx
+// MÓDULO INDEPENDIENTE V2 (cajas_intersomaticas.js): CAJAS INTERSOMÁTICAS PRO
+// - Escala anatómica realista para placas de columna completa (y ajuste fino 0.5x–1.5x)
+// - Abordajes: ALIF, TLIF / PLIF, XLIF / OLIF y ACDF (Vista Lateral y AP)
+// - Materiales: Titanio Poroso 3D y PEEK con pines radiopacos de tantalio
+// - Corrección angular segmentaria SUAVE y LOCAL (0%–100%): lordotiza solo el segmento
+//   lumbar adyacente con atenuación progresiva, SIN corte brusco ni deformar el tórax
 // ============================================================================
 
 (function() {
     try {
         const APPROACH_PRESETS = {
             TLIF: {
-                latLenMm: 26, apWidthMm: 22, heightMm: 10, angleDeg: 8,
+                latLenMm: 24, apWidthMm: 20, heightMm: 9, angleDeg: 8,
                 gainFactor: 0.60, region: 'lumbar',
                 angles: [0, 4, 8, 12],
                 defLevel: 'L4-L5'
             },
             ALIF: {
-                latLenMm: 32, apWidthMm: 36, heightMm: 13, angleDeg: 15,
+                latLenMm: 30, apWidthMm: 34, heightMm: 12, angleDeg: 15,
                 gainFactor: 0.80, region: 'lumbar',
                 angles: [8, 12, 15, 20],
                 defLevel: 'L5-S1'
             },
             XLIF: {
-                latLenMm: 22, apWidthMm: 46, heightMm: 11, angleDeg: 10,
+                latLenMm: 20, apWidthMm: 42, heightMm: 10, angleDeg: 10,
                 gainFactor: 0.70, region: 'lumbar',
                 angles: [6, 10, 12, 15],
                 defLevel: 'L3-L4'
             },
             ACDF: {
-                latLenMm: 14, apWidthMm: 16, heightMm: 6, angleDeg: 7,
+                latLenMm: 13, apWidthMm: 15, heightMm: 6, angleDeg: 7,
                 gainFactor: 0.72, region: 'cervical',
                 angles: [0, 4, 7, 10],
                 defLevel: 'C5-C6'
@@ -42,12 +43,14 @@
             view: 'lateral',        // 'lateral' | 'ap'
             material: 'titanium',   // 'titanium' | 'peek'
             level: 'L5-S1',
-            heightMm: 13,
-            depthMm: 32,
+            heightMm: 12,
+            depthMm: 30,
             angleDeg: 15,
             rotDeg: 0,
-            dir: 1,                 // 1 = anterior derecha, -1 = anterior izquierda (en vista lateral)
+            scaleMul: 1.0,          // Multiplicador visual fino (0.5x a 1.5x)
+            dir: 1,                 // 1 = anterior derecha, -1 = anterior izquierda (en lateral)
             showLabels: true,
+            simPct: 0,              // 0–100% simulación visual segmentaria suave
             placing: false,
             selectedId: null
         };
@@ -58,7 +61,7 @@
         if (typeof I18N !== 'undefined') {
             Object.assign(I18N.en, {
                 mod_7c_cage: "7C. Interbody Cages (ALIF / TLIF / XLIF)",
-                cage_sub: "Segmental Lordosis Without X-Ray Distortion",
+                cage_sub: "Compact Anatomy & Smooth Segmental Lordosis",
                 cage_btn_lat: "🧱 Place Cage (Lateral)",
                 cage_btn_ap: "🧱 Place Cage (AP)",
                 cage_btn_stop: "✅ Stop Placing",
@@ -68,16 +71,20 @@
                 cage_ang_lbl: "Lordosis (°):",
                 cage_h_lbl: "Height:",
                 cage_w_lbl: "Depth / Width:",
+                cage_scale_lbl: "Visual Size:",
                 cage_rot_lbl: "Tilt / Rotation:",
-                cage_lbl_chk: "Show cage labels",
-                cage_proj_hdr: "Segmental Correction Projection",
-                cage_proj_note: "Local segmental estimate (X-ray anatomy preserved)",
+                cage_lbl_chk: "Show labels",
+                cage_proj_hdr: "Segmental Lordosis Simulation",
+                cage_sim_lbl: "Local Lumbar Bend:",
+                cage_sim_on: "✨ Sim: ON",
+                cage_sim_off: "✨ Sim: OFF",
+                cage_proj_note: "Smooth local lumbar correction (no harsh osteotomy cut)",
                 cage_del_one: "🗑️ Delete",
                 cage_del_all: "Clear All"
             });
             Object.assign(I18N.es, {
                 mod_7c_cage: "7C. Cajas Intersomáticas (ALIF / TLIF / XLIF)",
-                cage_sub: "Corrección Segmentaria sin Deformar la Placa",
+                cage_sub: "Tamaño Compacto y Corrección Segmentaria Suave",
                 cage_btn_lat: "🧱 Colocar Caja (Lateral)",
                 cage_btn_ap: "🧱 Colocar Caja (AP)",
                 cage_btn_stop: "✅ Terminar Colocación",
@@ -87,10 +94,14 @@
                 cage_ang_lbl: "Lordosis (°):",
                 cage_h_lbl: "Altura:",
                 cage_w_lbl: "Profund. / Ancho:",
+                cage_scale_lbl: "Tamaño visual:",
                 cage_rot_lbl: "Inclinación:",
                 cage_lbl_chk: "Mostrar etiquetas",
-                cage_proj_hdr: "Proyección de Corrección Segmentaria",
-                cage_proj_note: "Estimación local por segmento (sin cortar la Rx)",
+                cage_proj_hdr: "Simulación de Corrección Segmentaria",
+                cage_sim_lbl: "Lordosis Lumbar Local:",
+                cage_sim_on: "✨ Sim: SÍ",
+                cage_sim_off: "✨ Sim: NO",
+                cage_proj_note: "Corrección lumbar local suave (sin corte brusco de osteotomía)",
                 cage_del_one: "🗑️ Borrar",
                 cage_del_all: "Limpiar"
             });
@@ -123,21 +134,80 @@
             return list.find(c => c.id === state.selectedId) || null;
         }
 
-        function mmToPx(mm, stageCm, refHeightFallback) {
+        // Escala anatómica realista: calibrada en cm o proporcional a columna completa (~920 mm)
+        function mmToPx(mm, stageCm, scaleMul, refHeightFallback) {
+            const mul = (typeof scaleMul === 'number' && scaleMul > 0) ? scaleMul : 1.0;
             if (stageCm && stageCm > 0) {
-                return (mm / 10) / stageCm;
+                return ((mm / 10) / stageCm) * mul;
             }
-            // Escala visual proporcional a la resolución de la placa si aún no está calibrada
             const imgH = (typeof bgImage !== 'undefined' && bgImage && bgImage.height) ? bgImage.height : (refHeightFallback || 1200);
-            const pxPerMm = imgH / 460; // Aproximación realista para placa toracolumbar estándar
-            return mm * pxPerMm;
+            const pxPerMm = imgH / 920; // Proporción realista para espinografía / columna completa
+            return mm * pxPerMm * mul;
         }
 
         // ====================================================================
-        // 1. CÁLCULO BIOMECÁNICO SEGMENTARIO (SIN CORTAR NI DEFORMAR LA RX)
+        // 1. CINEMÁTICA SEGMENTARIA SUAVE (SOLO SEGMENTO LUMBAR, SIN CORTE BRUSCO)
+        // ====================================================================
+        function getSegmentalShiftAtY(y, imgH, latCages, excludeId) {
+            if (!latCages || !latCages.length || !state.simPct) return 0;
+            const alpha = state.simPct / 100;
+            const decayPx = Math.max(40, (imgH || 1200) * 0.115); // Atenuación progresiva (~2.5 vértebras lumbares)
+            let totalDx = 0;
+
+            latCages.forEach(c => {
+                if (excludeId && c.id === excludeId) return;
+                if (y >= c.y) return;
+                const preset = APPROACH_PRESETS[c.approach] || APPROACH_PRESETS.TLIF;
+                const netDeg = (Number(c.angleDeg) || 0) * preset.gainFactor * alpha;
+                if (netDeg <= 0.1) return;
+                const netRad = (netDeg * Math.PI) / 180;
+                const dir = c.dir || 1;
+                const s = c.y - y;
+                // Desplazamiento posterior suave que nace en el disco y se amortigua sobre la columna lumbar
+                totalDx += -dir * Math.tan(netRad) * decayPx * (1 - Math.exp(-s / decayPx));
+            });
+
+            return totalDx;
+        }
+
+        function getCageVisualCenter(cage, allCages, imgH) {
+            if (!state.simPct || cage.view === 'ap') return { x: cage.x, y: cage.y };
+            const latCages = (allCages || getCages()).filter(c => c.view !== 'ap' && (Number(c.angleDeg) || 0) > 0);
+            const dx = getSegmentalShiftAtY(cage.y, imgH, latCages, cage.id);
+            return { x: cage.x + dx, y: cage.y };
+        }
+
+        // Interceptar drawImage solo en vista lateral cuando la simulación segmentaria está activa (> 0%)
+        const prevCageDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+        CanvasRenderingContext2D.prototype.drawImage = function(img, x, y) {
+            if (
+                arguments.length === 3 && x === 0 && y === 0 &&
+                typeof bgImage !== 'undefined' && img === bgImage &&
+                typeof ctx !== 'undefined' && this === ctx &&
+                state.simPct > 0 && !window.ostSimActive && !window.coronalCorrPct
+            ) {
+                const latCages = getCages(measurements).filter(c => c.view !== 'ap' && (Number(c.angleDeg) || 0) > 0);
+                if (latCages.length > 0) {
+                    const strips = 96;
+                    const stripH = img.height / strips;
+                    for (let i = 0; i < strips; i++) {
+                        const sy = i * stripH;
+                        const midY = sy + stripH / 2;
+                        const dx = getSegmentalShiftAtY(midY, img.height, latCages, null);
+                        prevCageDrawImage.call(this, img, 0, sy, img.width, stripH + 1.4, dx, sy, img.width, stripH + 1.4);
+                    }
+                    return;
+                }
+            }
+            return prevCageDrawImage.apply(this, arguments);
+        };
+
+        // ====================================================================
+        // 2. CÁLCULO BIOMECÁNICO SEGMENTARIO (NÚMEROS PRE → PROYECTADO)
         // ====================================================================
         function computeSegmentalProjection(measList) {
             const cages = getCages(measList);
+            const factorSim = state.simPct > 0 ? (state.simPct / 100) : 1;
             let totalNominalLumbar = 0;
             let totalNetL1S1 = 0;
             let totalNetL4S1 = 0;
@@ -147,7 +217,7 @@
             cages.forEach(c => {
                 const preset = APPROACH_PRESETS[c.approach] || APPROACH_PRESETS.TLIF;
                 const ang = Number(c.angleDeg) || 0;
-                const net = ang * preset.gainFactor;
+                const net = ang * preset.gainFactor * factorSim;
                 const lvl = String(c.level || '').toUpperCase();
 
                 if (c.approach === 'ACDF' || lvl.startsWith('C')) {
@@ -192,24 +262,26 @@
             const isEs = isEsLang();
 
             if (p.count === 0) {
-                box.innerHTML = `<div class="text-[10px] text-gray-500 italic">${isEs ? 'Coloca una o más cajas en el espacio discal para estimar la ganancia lordótica segmentaria.' : 'Place one or more cages in a disc space to estimate segmental lordosis gain.'}</div>`;
+                box.innerHTML = `<div class="text-[10px] text-gray-500 italic">${isEs ? 'Coloca una caja en el disco y activa la simulación para ver la corrección lumbar local.' : 'Place a cage in a disc space and toggle simulation to preview local lumbar correction.'}</div>`;
                 return;
             }
 
             const lines = [];
             if (p.totalNominalLumbar > 0 || p.totalNetL1S1 > 0) {
                 lines.push(`<div class="flex justify-between"><span>${isEs ? 'Cuña nominal lumbar:' : 'Lumbar nominal wedge:'}</span><strong class="text-amber-300">+${p.totalNominalLumbar}°</strong></div>`);
-                lines.push(`<div class="flex justify-between"><span>${isEs ? 'Ganancia segmentaria est.:' : 'Est. segmental gain:'}</span><strong class="text-emerald-400">+${p.totalNetL1S1.toFixed(1)}°</strong></div>`);
+                lines.push(`<div class="flex justify-between"><span>${isEs ? 'Corrección lumbar est.:' : 'Est. lumbar gain:'}</span><strong class="text-emerald-400">+${p.totalNetL1S1.toFixed(1)}°</strong></div>`);
                 if (p.baseL4S1 !== null && p.totalNetL4S1 > 0) {
                     lines.push(`<div class="flex justify-between"><span>L4-S1:</span><strong class="text-sky-300">${p.baseL4S1}° → ~${p.projL4S1}°</strong></div>`);
                 }
                 if (p.baseL1S1 !== null) {
                     const piTag = p.basePI !== null ? ` (PI-LL: ${Math.round(p.basePI - p.projL1S1)}°)` : '';
                     lines.push(`<div class="flex justify-between"><span>L1-S1 (LL):</span><strong class="text-emerald-300">${p.baseL1S1}° → ~${p.projL1S1}°${piTag}</strong></div>`);
+                } else {
+                    lines.push(`<div class="text-[9.5px] text-sky-300/80 pt-0.5">${isEs ? '💡 Opcional: mide L1-S1 / L4-S1 para ver el antes → después exacto.' : '💡 Optional: measure L1-S1 / L4-S1 to see exact before → after angles.'}</div>`);
                 }
             }
             if (p.totalNominalCerv > 0 || p.totalNetCerv > 0) {
-                lines.push(`<div class="flex justify-between"><span>${isEs ? 'Ganancia cervical est.:' : 'Est. cervical gain:'}</span><strong class="text-cyan-300">+${p.totalNetCerv.toFixed(1)}°</strong></div>`);
+                lines.push(`<div class="flex justify-between"><span>${isEs ? 'Corrección cervical est.:' : 'Est. cervical gain:'}</span><strong class="text-cyan-300">+${p.totalNetCerv.toFixed(1)}°</strong></div>`);
                 if (p.baseC2C7 !== null) {
                     lines.push(`<div class="flex justify-between"><span>C2-C7:</span><strong class="text-cyan-200">${p.baseC2C7}° → ~${p.projC2C7}°</strong></div>`);
                 }
@@ -219,31 +291,33 @@
         }
 
         // ====================================================================
-        // 2. RENDERIZADO REALISTA DE CAJA INTERSOMÁTICA (LATERAL Y AP)
+        // 3. RENDERIZADO REALISTA Y COMPACTO DE CAJA INTERSOMÁTICA (LATERAL Y AP)
         // ====================================================================
-        function getCageHandleWorld(cage, stageCm, sc) {
-            const wPx = mmToPx(cage.depthMm || 28, stageCm);
+        function getCageHandleWorld(cage, stageCm, sc, allCages, imgH) {
+            const vis = getCageVisualCenter(cage, allCages, imgH);
+            const wPx = mmToPx(cage.depthMm || 26, stageCm, cage.scaleMul || 1.0, imgH);
             const dir = cage.view === 'lateral' ? (cage.dir || 1) : 1;
             const rad = ((cage.rotDeg || 0) * Math.PI) / 180;
-            const dist = (wPx / 2) + (16 / sc);
+            const dist = (wPx / 2) + (13 / sc);
             return {
-                x: cage.x + Math.cos(rad) * dist * dir,
-                y: cage.y + Math.sin(rad) * dist * dir
+                x: vis.x + Math.cos(rad) * dist * dir,
+                y: vis.y + Math.sin(rad) * dist * dir
             };
         }
 
-        function drawInterbodyCage(targetCtx, cage, stageCm, sc, isSelected, isLiveCanvas) {
+        function drawInterbodyCage(targetCtx, cage, stageCm, sc, isSelected, isLiveCanvas, allCages, imgH) {
             const isLat = cage.view !== 'ap';
             const isTi = cage.material !== 'peek';
             const dir = isLat ? (cage.dir || 1) : 1;
+            const vis = getCageVisualCenter(cage, allCages, imgH);
 
-            const wPx = Math.max(10 / sc, mmToPx(cage.depthMm || 28, stageCm));
-            const hPx = Math.max(5 / sc, mmToPx(cage.heightMm || 10, stageCm));
+            const wPx = Math.max(8 / sc, mmToPx(cage.depthMm || 26, stageCm, cage.scaleMul || 1.0, imgH));
+            const hPx = Math.max(4 / sc, mmToPx(cage.heightMm || 10, stageCm, cage.scaleMul || 1.0, imgH));
             const halfW = wPx / 2;
             const angDeg = Math.max(0, Math.min(25, Number(cage.angleDeg) || 0));
             const angRad = (angDeg * Math.PI) / 180;
 
-            // En vista lateral, la altura anterior crece y la posterior decrece según el ángulo lordótico real
+            // Cuña trapezoidal lordótica real según ángulo
             const deltaH = isLat ? Math.min(hPx * 0.48, Math.tan(angRad / 2) * wPx) : 0;
             const hAnt = (hPx / 2) + deltaH;
             const hPost = Math.max(hPx * 0.22, (hPx / 2) - deltaH);
@@ -253,29 +327,27 @@
             const rotRad = ((cage.rotDeg || 0) * Math.PI) / 180;
 
             targetCtx.save();
-            targetCtx.translate(cage.x, cage.y);
+            targetCtx.translate(vis.x, vis.y);
             targetCtx.rotate(rotRad);
 
-            // Halo discreto si está seleccionada en modo edición
             if (isLiveCanvas && isSelected) {
                 targetCtx.save();
                 targetCtx.shadowColor = '#facc15';
-                targetCtx.shadowBlur = 10 / sc;
-                targetCtx.strokeStyle = 'rgba(250, 204, 21, 0.8)';
-                targetCtx.lineWidth = 1.6 / sc;
+                targetCtx.shadowBlur = 8 / sc;
+                targetCtx.strokeStyle = 'rgba(250, 204, 21, 0.78)';
+                targetCtx.lineWidth = 1.3 / sc;
                 targetCtx.beginPath();
-                targetCtx.rect(-halfW - 3 / sc, -Math.max(hAnt, hPost) - 3 / sc, wPx + 6 / sc, Math.max(hAnt, hPost) * 2 + 6 / sc);
+                targetCtx.rect(-halfW - 2.5 / sc, -Math.max(hAnt, hPost) - 2.5 / sc, wPx + 5 / sc, Math.max(hAnt, hPost) * 2 + 5 / sc);
                 targetCtx.stroke();
                 targetCtx.restore();
             }
 
             if (isLat) {
-                // ---- VISTA LATERAL (CUÑA TRAPEZOIDAL LORDÓTICA) ----
                 const drawTrapezoidPath = (insetX, insetY) => {
                     const xa = xAnt - dir * insetX;
                     const xp = xPost + dir * insetX;
-                    const ha = Math.max(1 / sc, hAnt - insetY);
-                    const hp = Math.max(1 / sc, hPost - insetY);
+                    const ha = Math.max(0.8 / sc, hAnt - insetY);
+                    const hp = Math.max(0.8 / sc, hPost - insetY);
                     targetCtx.beginPath();
                     targetCtx.moveTo(xp, -hp);
                     targetCtx.lineTo(xa, -ha);
@@ -285,7 +357,6 @@
                 };
 
                 if (isTi) {
-                    // Titanio Poroso 3D
                     const grad = targetCtx.createLinearGradient(0, -hAnt, 0, hAnt);
                     grad.addColorStop(0.0, '#475569');
                     grad.addColorStop(0.25, '#cbd5e1');
@@ -293,23 +364,23 @@
                     grad.addColorStop(0.75, '#94a3b8');
                     grad.addColorStop(1.0, '#334155');
 
-                    targetCtx.globalAlpha = 0.88;
+                    targetCtx.globalAlpha = 0.90;
                     drawTrapezoidPath(0, 0);
                     targetCtx.fillStyle = grad;
                     targetCtx.fill();
                     targetCtx.strokeStyle = '#0f172a';
-                    targetCtx.lineWidth = Math.max(1 / sc, hPx * 0.08);
+                    targetCtx.lineWidth = Math.max(0.8 / sc, hPx * 0.08);
                     targetCtx.stroke();
 
-                    // Ventana central de injerto óseo (estructura tipo truss / porosa)
+                    // Ventana central de injerto
                     drawTrapezoidPath(wPx * 0.22, hPx * 0.24);
                     targetCtx.fillStyle = 'rgba(15, 23, 42, 0.55)';
                     targetCtx.fill();
                     targetCtx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
-                    targetCtx.lineWidth = Math.max(0.7 / sc, hPx * 0.05);
+                    targetCtx.lineWidth = Math.max(0.55 / sc, hPx * 0.05);
                     targetCtx.stroke();
 
-                    // Trama trabecular / porosa interna sutil
+                    // Trama porosa interna
                     targetCtx.beginPath();
                     const xInA = xAnt - dir * (wPx * 0.24);
                     const xInP = xPost + dir * (wPx * 0.24);
@@ -318,73 +389,88 @@
                     targetCtx.moveTo(xInP, hPost * 0.45);
                     targetCtx.lineTo(xInA, -(hAnt * 0.45));
                     targetCtx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
-                    targetCtx.lineWidth = Math.max(0.6 / sc, hPx * 0.045);
+                    targetCtx.lineWidth = Math.max(0.5 / sc, hPx * 0.045);
                     targetCtx.stroke();
 
-                    // Dientes anti-migración (serrations) en caras superior e inferior
-                    const teeth = Math.max(4, Math.min(8, Math.round(wPx / (4.5 / sc))));
+                    // Dientes anti-migración sutiles
+                    const teeth = Math.max(3, Math.min(7, Math.round(wPx / (4 / sc))));
                     targetCtx.strokeStyle = '#e2e8f0';
-                    targetCtx.lineWidth = Math.max(0.75 / sc, hPx * 0.055);
+                    targetCtx.lineWidth = Math.max(0.6 / sc, hPx * 0.055);
                     for (let i = 1; i < teeth; i++) {
                         const t = i / teeth;
                         const tx = xPost + (xAnt - xPost) * t;
                         const ty = hPost + (hAnt - hPost) * t;
                         targetCtx.beginPath();
                         targetCtx.moveTo(tx, -ty);
-                        targetCtx.lineTo(tx - dir * (1.2 / sc), -ty - (1.4 / sc));
+                        targetCtx.lineTo(tx - dir * (1.0 / sc), -ty - (1.1 / sc));
                         targetCtx.moveTo(tx, ty);
-                        targetCtx.lineTo(tx - dir * (1.2 / sc), ty + (1.4 / sc));
+                        targetCtx.lineTo(tx - dir * (1.0 / sc), ty + (1.1 / sc));
                         targetCtx.stroke();
                     }
 
-                    // Si es ALIF, dibujar 2 pequeños tornillos integrados en cuña anterior (stand-alone sutil)
+                    // Tornillos integrados stand-alone en ALIF
                     if (cage.approach === 'ALIF') {
                         targetCtx.beginPath();
                         targetCtx.moveTo(xAnt - dir * (wPx * 0.08), -hAnt * 0.42);
-                        targetCtx.lineTo(xAnt - dir * (wPx * 0.34), -hAnt * 1.32);
+                        targetCtx.lineTo(xAnt - dir * (wPx * 0.34), -hAnt * 1.28);
                         targetCtx.moveTo(xAnt - dir * (wPx * 0.08), hAnt * 0.42);
-                        targetCtx.lineTo(xAnt - dir * (wPx * 0.34), hAnt * 1.32);
+                        targetCtx.lineTo(xAnt - dir * (wPx * 0.34), hAnt * 1.28);
                         targetCtx.strokeStyle = '#38bdf8';
-                        targetCtx.lineWidth = Math.max(1.3 / sc, hPx * 0.11);
+                        targetCtx.lineWidth = Math.max(1.1 / sc, hPx * 0.10);
                         targetCtx.lineCap = 'round';
                         targetCtx.stroke();
                     }
                 } else {
-                    // PEEK Radiolúcido + 3 pines marcadores radiopacos de tantalio (como en Rx real)
+                    // PEEK Radiolúcido + 3 pines marcadores radiopacos de tantalio
                     targetCtx.globalAlpha = 0.92;
                     drawTrapezoidPath(0, 0);
                     targetCtx.fillStyle = 'rgba(217, 179, 112, 0.22)';
                     targetCtx.fill();
                     targetCtx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
-                    targetCtx.lineWidth = Math.max(1.1 / sc, hPx * 0.08);
-                    targetCtx.setLineDash([3 / sc, 2 / sc]);
+                    targetCtx.lineWidth = Math.max(0.9 / sc, hPx * 0.08);
+                    targetCtx.setLineDash([2.5 / sc, 2 / sc]);
                     targetCtx.stroke();
                     targetCtx.setLineDash([]);
 
-                    // 3 pines radiopacos de tantalio (anterior vertical, central punto y posterior vertical)
                     targetCtx.strokeStyle = '#ffffff';
                     targetCtx.fillStyle = '#ffffff';
-                    targetCtx.lineWidth = Math.max(1.5 / sc, hPx * 0.11);
+                    targetCtx.lineWidth = Math.max(1.2 / sc, hPx * 0.11);
                     targetCtx.lineCap = 'round';
 
-                    // Pin anterior
                     const pAx = xAnt - dir * (wPx * 0.14);
                     targetCtx.beginPath();
                     targetCtx.moveTo(pAx, -hAnt * 0.58);
                     targetCtx.lineTo(pAx, hAnt * 0.58);
                     targetCtx.stroke();
 
-                    // Pin posterior
                     const pPx = xPost + dir * (wPx * 0.14);
                     targetCtx.beginPath();
                     targetCtx.moveTo(pPx, -hPost * 0.58);
                     targetCtx.lineTo(pPx, hPost * 0.58);
                     targetCtx.stroke();
 
-                    // Punto marcador central
                     targetCtx.beginPath();
-                    targetCtx.arc(0, 0, Math.max(1.6 / sc, hPx * 0.11), 0, 2 * Math.PI);
+                    targetCtx.arc(0, 0, Math.max(1.3 / sc, hPx * 0.11), 0, 2 * Math.PI);
                     targetCtx.fill();
+                }
+
+                // Indicador visual sutil del ángulo segmentario ganado cuando Simulación está activa
+                if (state.simPct > 0 && angDeg > 0) {
+                    const preset = APPROACH_PRESETS[cage.approach] || APPROACH_PRESETS.TLIF;
+                    const netDeg = Math.round(angDeg * preset.gainFactor * (state.simPct / 100) * 10) / 10;
+                    const arcR = Math.max(wPx * 0.58, 12 / sc);
+                    const halfArc = ((netDeg * Math.PI) / 180) * 0.7;
+                    targetCtx.save();
+                    targetCtx.strokeStyle = '#34d399';
+                    targetCtx.lineWidth = 1.25 / sc;
+                    targetCtx.beginPath();
+                    if (dir > 0) {
+                        targetCtx.arc(xPost, 0, arcR, -halfArc, halfArc);
+                    } else {
+                        targetCtx.arc(xPost, 0, arcR, Math.PI - halfArc, Math.PI + halfArc);
+                    }
+                    targetCtx.stroke();
+                    targetCtx.restore();
                 }
             } else {
                 // ---- VISTA AP (CORONAL) ----
@@ -395,7 +481,6 @@
                     else targetCtx.rect(x, y, w, h);
                 };
 
-                // Si es TLIF en AP, darle una ligera inclinación/huella oblicua realista si el usuario no la rotó
                 if (isTi) {
                     const grad = targetCtx.createLinearGradient(0, -hPx / 2, 0, hPx / 2);
                     grad.addColorStop(0.0, '#475569');
@@ -404,15 +489,14 @@
                     grad.addColorStop(0.75, '#94a3b8');
                     grad.addColorStop(1.0, '#334155');
 
-                    targetCtx.globalAlpha = 0.88;
+                    targetCtx.globalAlpha = 0.90;
                     drawRounded(-halfW, -hPx / 2, wPx, hPx, rCorn);
                     targetCtx.fillStyle = grad;
                     targetCtx.fill();
                     targetCtx.strokeStyle = '#0f172a';
-                    targetCtx.lineWidth = Math.max(1 / sc, hPx * 0.08);
+                    targetCtx.lineWidth = Math.max(0.8 / sc, hPx * 0.08);
                     targetCtx.stroke();
 
-                    // Dos ventanas de injerto en AP (típicas de XLIF/ALIF) o una en TLIF/ACDF
                     const dualWin = (cage.approach === 'XLIF' || cage.approach === 'ALIF');
                     targetCtx.fillStyle = 'rgba(15, 23, 42, 0.55)';
                     if (dualWin) {
@@ -429,14 +513,13 @@
                     targetCtx.fillStyle = 'rgba(217, 179, 112, 0.22)';
                     targetCtx.fill();
                     targetCtx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
-                    targetCtx.lineWidth = Math.max(1.1 / sc, hPx * 0.08);
-                    targetCtx.setLineDash([3 / sc, 2 / sc]);
+                    targetCtx.lineWidth = Math.max(0.9 / sc, hPx * 0.08);
+                    targetCtx.setLineDash([2.5 / sc, 2 / sc]);
                     targetCtx.stroke();
                     targetCtx.setLineDash([]);
 
-                    // Marcadores radiopacos en AP
                     targetCtx.strokeStyle = '#ffffff';
-                    targetCtx.lineWidth = Math.max(1.5 / sc, hPx * 0.11);
+                    targetCtx.lineWidth = Math.max(1.2 / sc, hPx * 0.11);
                     targetCtx.lineCap = 'round';
                     [-wPx * 0.34, 0, wPx * 0.34].forEach(mx => {
                         targetCtx.beginPath();
@@ -449,57 +532,61 @@
 
             targetCtx.restore();
 
-            // Tirador de rotación solo en lienzo vivo y si está seleccionada (no sale en PDF)
+            // Tirador de rotación solo en lienzo vivo si está seleccionada
             if (isLiveCanvas && isSelected) {
-                const hPos = getCageHandleWorld(cage, stageCm, sc);
+                const hPos = getCageHandleWorld(cage, stageCm, sc, allCages, imgH);
                 targetCtx.save();
                 targetCtx.beginPath();
-                targetCtx.moveTo(cage.x, cage.y);
+                targetCtx.moveTo(vis.x, vis.y);
                 targetCtx.lineTo(hPos.x, hPos.y);
                 targetCtx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
-                targetCtx.lineWidth = 1.2 / sc;
-                targetCtx.setLineDash([3 / sc, 2 / sc]);
+                targetCtx.lineWidth = 1.1 / sc;
+                targetCtx.setLineDash([2.5 / sc, 2 / sc]);
                 targetCtx.stroke();
                 targetCtx.setLineDash([]);
 
                 targetCtx.beginPath();
-                targetCtx.arc(hPos.x, hPos.y, 4.4 / sc, 0, 2 * Math.PI);
+                targetCtx.arc(hPos.x, hPos.y, 3.8 / sc, 0, 2 * Math.PI);
                 targetCtx.fillStyle = '#facc15';
                 targetCtx.fill();
-                targetCtx.lineWidth = 1.2 / sc;
+                targetCtx.lineWidth = 1.1 / sc;
                 targetCtx.strokeStyle = '#0f172a';
                 targetCtx.stroke();
                 targetCtx.restore();
             }
 
-            // Etiqueta clínica discreta junto a la caja
+            // Etiqueta compacta junto a la caja
             if (state.showLabels) {
                 const matTag = isTi ? 'Ti' : 'PEEK';
-                const lbl = `${cage.approach} ${cage.level || ''} (${cage.heightMm}mm • ${cage.angleDeg}° ${matTag})`.trim();
+                const preset = APPROACH_PRESETS[cage.approach] || APPROACH_PRESETS.TLIF;
+                const gainTxt = (isLat && state.simPct > 0 && angDeg > 0)
+                    ? ` → +${(angDeg * preset.gainFactor * (state.simPct / 100)).toFixed(1)}°`
+                    : '';
+                const lbl = `${cage.approach} ${cage.level || ''} (${cage.heightMm}mm • ${cage.angleDeg}° ${matTag}${gainTxt})`.trim();
                 targetCtx.save();
-                targetCtx.font = `bold ${9.8 / sc}px sans-serif`;
+                targetCtx.font = `bold ${9.0 / sc}px sans-serif`;
                 targetCtx.textAlign = dir > 0 ? 'left' : 'right';
                 targetCtx.textBaseline = 'middle';
                 targetCtx.shadowColor = 'rgba(0,0,0,0.95)';
                 targetCtx.shadowBlur = 3 / sc;
-                targetCtx.fillStyle = isTi ? '#bae6fd' : '#fde68a';
-                const offX = (halfW + (10 / sc)) * dir;
-                targetCtx.fillText(lbl, cage.x + offX, cage.y);
+                targetCtx.fillStyle = (state.simPct > 0 && isLat) ? '#6ee7b7' : (isTi ? '#bae6fd' : '#fde68a');
+                const offX = (halfW + (9 / sc)) * dir;
+                targetCtx.fillText(lbl, vis.x + offX, vis.y);
                 targetCtx.restore();
             }
         }
 
-        function drawAllCages(targetCtx, measList, stageCm, sc) {
+        function drawAllCages(targetCtx, measList, stageCm, sc, imgH) {
             const cages = getCages(measList);
             if (!cages.length) return;
             const isLiveCanvas = (typeof ctx !== 'undefined' && targetCtx === ctx);
             cages.forEach(c => {
-                drawInterbodyCage(targetCtx, c, stageCm, sc, c.id === state.selectedId, isLiveCanvas);
+                drawInterbodyCage(targetCtx, c, stageCm, sc, c.id === state.selectedId, isLiveCanvas, cages, imgH);
             });
         }
 
         // ====================================================================
-        // 3. SINCRONIZACIÓN UI Y PANEL 7C
+        // 4. SINCRONIZACIÓN UI Y PANEL 7C
         // ====================================================================
         function applyPropToSelected(prop, val) {
             const sel = getSelectedCage();
@@ -540,9 +627,10 @@
             state.material = cage.material || 'titanium';
             state.level = cage.level || 'L4-L5';
             state.heightMm = Number(cage.heightMm) || 10;
-            state.depthMm = Number(cage.depthMm) || 28;
+            state.depthMm = Number(cage.depthMm) || 26;
             state.angleDeg = Number(cage.angleDeg) || 8;
             state.rotDeg = Number(cage.rotDeg) || 0;
+            state.scaleMul = Number(cage.scaleMul) || 1.0;
             state.dir = cage.dir || 1;
             refreshCageUI();
         }
@@ -572,7 +660,6 @@
             if (bLat) bLat.innerText = (state.placing && state.view === 'lateral') ? tr('cage_btn_stop', '✅ Stop') : tr('cage_btn_lat', '🧱 Lateral');
             if (bAp)  bAp.innerText  = (state.placing && state.view === 'ap')      ? tr('cage_btn_stop', '✅ Stop') : tr('cage_btn_ap', '🧱 AP');
 
-            // Botones rápidos de ángulos según el abordaje activo
             const angWrap = document.getElementById('cage-angle-pills');
             if (angWrap) {
                 const p = APPROACH_PRESETS[state.approach] || APPROACH_PRESETS.ALIF;
@@ -603,9 +690,25 @@
             const wVal = document.getElementById('cage-w-val');
             if (wSl && wVal) { wSl.value = state.depthMm; wVal.innerText = `${state.depthMm} mm`; }
 
+            const sSl = document.getElementById('cage-scale-slider');
+            const sVal = document.getElementById('cage-scale-val');
+            if (sSl && sVal) { sSl.value = Math.round(state.scaleMul * 100); sVal.innerText = `${state.scaleMul.toFixed(2)}×`; }
+
             const rSl = document.getElementById('cage-rot-slider');
             const rVal = document.getElementById('cage-rot-val');
             if (rSl && rVal) { rSl.value = Math.round(state.rotDeg); rVal.innerText = `${Math.round(state.rotDeg)}°`; }
+
+            const simSl = document.getElementById('cage-sim-slider');
+            const simVal = document.getElementById('cage-sim-val');
+            const simBtn = document.getElementById('cage-sim-toggle');
+            if (simSl && simVal) { simSl.value = state.simPct; simVal.innerText = `${state.simPct}%`; }
+            if (simBtn) {
+                const isOn = state.simPct > 0;
+                simBtn.innerText = isOn ? tr('cage_sim_on', '✨ Sim: ON') : tr('cage_sim_off', '✨ Sim: OFF');
+                simBtn.className = isOn
+                    ? 'px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-600 text-white border border-emerald-400'
+                    : 'px-2 py-0.5 rounded text-[10px] font-bold bg-gray-800 text-gray-300 border border-gray-600 hover:bg-emerald-800';
+            }
 
             updateProjectionUI();
         }
@@ -633,8 +736,8 @@
             refreshCageUI();
             if (typeof updateStatus === 'function') {
                 updateStatus(isEsLang()
-                    ? `🧱 Toca el espacio discal para colocar la caja ${state.approach} (${viewMode === 'ap' ? 'AP' : 'Lateral'}). Luego puedes moverla o girar su ángulo.`
-                    : `🧱 Tap the disc space to place the ${state.approach} cage (${viewMode === 'ap' ? 'AP' : 'Lateral'}). Drag to reposition or tilt.`);
+                    ? `🧱 Toca el espacio discal para colocar la caja ${state.approach} (${viewMode === 'ap' ? 'AP' : 'Lateral'}). Luego usa "✨ Sim" para ver la corrección lumbar.`
+                    : `🧱 Tap the disc space to place the ${state.approach} cage (${viewMode === 'ap' ? 'AP' : 'Lateral'}). Then toggle "✨ Sim" to preview local lumbar correction.`);
             }
         }
 
@@ -657,6 +760,7 @@
                 depthMm: state.depthMm,
                 angleDeg: state.angleDeg,
                 rotDeg: state.rotDeg,
+                scaleMul: state.scaleMul,
                 dir: defaultDir
             };
 
@@ -668,13 +772,14 @@
             if (typeof draw === 'function') draw();
             if (typeof updateStatus === 'function') {
                 updateStatus(isEsLang()
-                    ? `✅ Caja ${newCage.approach} (${newCage.level}, ${newCage.angleDeg}°) colocada. Arrástrala para ajustar posición o gira el punto amarillo.`
-                    : `✅ ${newCage.approach} cage (${newCage.level}, ${newCage.angleDeg}°) placed. Drag to move or rotate via yellow handle.`);
+                    ? `✅ Caja ${newCage.approach} (${newCage.level}, ${newCage.angleDeg}°) colocada. Pulsa "✨ Sim: NO → SÍ" o mueve el deslizador lumbar para simular la corrección.`
+                    : `✅ ${newCage.approach} cage (${newCage.level}, ${newCage.angleDeg}°) placed. Tap "✨ Sim" or drag the lumbar slider to preview correction.`);
             }
         }
 
         function injectCageCard() {
-            if (document.getElementById('sp-cage-card')) return;
+            const old = document.getElementById('sp-cage-card');
+            if (old) old.remove();
             const rsHeader = document.querySelector('[data-i18n="mod_7"]');
             if (!rsHeader || !rsHeader.parentElement || !rsHeader.parentElement.parentNode) return;
 
@@ -690,7 +795,7 @@
             card.innerHTML = `
                 <div class="bg-amber-900/35 px-3 py-2 text-sm font-semibold text-amber-300" data-i18n="mod_7c_cage">7C. Interbody Cages (ALIF / TLIF / XLIF)</div>
                 <div class="p-3 bg-gray-900/50 space-y-2">
-                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="cage_sub">Segmental Lordosis Without X-Ray Distortion</span>
+                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="cage_sub">Compact Anatomy & Smooth Segmental Lordosis</span>
 
                     <div class="flex gap-1">${appBtns}</div>
 
@@ -717,13 +822,18 @@
                         </div>
 
                         <div class="space-y-1">
-                            <div class="flex justify-between text-[10px]"><span class="text-gray-400" data-i18n="cage_h_lbl">Height:</span><span id="cage-h-val" class="font-bold text-amber-300">13 mm</span></div>
-                            <input type="range" id="cage-h-slider" min="5" max="18" step="1" value="13" class="w-full accent-amber-400 cursor-pointer">
+                            <div class="flex justify-between text-[10px]"><span class="text-gray-400" data-i18n="cage_h_lbl">Height:</span><span id="cage-h-val" class="font-bold text-amber-300">12 mm</span></div>
+                            <input type="range" id="cage-h-slider" min="4" max="18" step="1" value="12" class="w-full accent-amber-400 cursor-pointer">
                         </div>
 
                         <div class="space-y-1">
-                            <div class="flex justify-between text-[10px]"><span class="text-gray-400" data-i18n="cage_w_lbl">Depth / Width:</span><span id="cage-w-val" class="font-bold text-sky-300">32 mm</span></div>
-                            <input type="range" id="cage-w-slider" min="12" max="54" step="1" value="32" class="w-full accent-sky-400 cursor-pointer">
+                            <div class="flex justify-between text-[10px]"><span class="text-gray-400" data-i18n="cage_w_lbl">Depth / Width:</span><span id="cage-w-val" class="font-bold text-sky-300">30 mm</span></div>
+                            <input type="range" id="cage-w-slider" min="8" max="50" step="1" value="30" class="w-full accent-sky-400 cursor-pointer">
+                        </div>
+
+                        <div class="space-y-1">
+                            <div class="flex justify-between text-[10px]"><span class="text-gray-400" data-i18n="cage_scale_lbl">Visual Size:</span><span id="cage-scale-val" class="font-bold text-indigo-300">1.00×</span></div>
+                            <input type="range" id="cage-scale-slider" min="50" max="150" step="5" value="100" class="w-full accent-indigo-400 cursor-pointer">
                         </div>
 
                         <div class="space-y-1">
@@ -734,7 +844,7 @@
                         <div class="flex items-center justify-between pt-0.5 gap-2">
                             <label class="flex items-center gap-1.5 text-[10px] text-gray-300 cursor-pointer select-none">
                                 <input type="checkbox" id="cage-show-lbl" checked class="accent-amber-500 w-3.5 h-3.5">
-                                <span data-i18n="cage_lbl_chk">Show cage labels</span>
+                                <span data-i18n="cage_lbl_chk">Show labels</span>
                             </label>
                             <div class="flex gap-1">
                                 <button type="button" id="cage-del-one" data-i18n="cage_del_one" class="bg-red-900/70 hover:bg-red-700 text-red-200 px-2 py-0.5 rounded text-[10px] font-bold">🗑️ Delete</button>
@@ -743,10 +853,22 @@
                         </div>
                     </div>
 
-                    <div class="bg-emerald-950/35 border border-emerald-700/60 rounded-lg p-2.5 space-y-1">
-                        <div class="text-[10px] font-bold text-emerald-300 uppercase tracking-wide" data-i18n="cage_proj_hdr">Segmental Correction Projection</div>
-                        <div id="cage-proj-body" class="text-[11px] text-gray-200 space-y-0.5"></div>
-                        <div class="text-[9.5px] text-gray-400 pt-0.5" data-i18n="cage_proj_note">Local segmental estimate (X-ray anatomy preserved)</div>
+                    <div class="bg-emerald-950/35 border border-emerald-700/60 rounded-lg p-2.5 space-y-2">
+                        <div class="flex items-center justify-between gap-1">
+                            <span class="text-[10px] font-bold text-emerald-300 uppercase tracking-wide" data-i18n="cage_proj_hdr">Segmental Lordosis Simulation</span>
+                            <button type="button" id="cage-sim-toggle">✨ Sim: OFF</button>
+                        </div>
+
+                        <div class="space-y-1">
+                            <div class="flex justify-between text-[10px]">
+                                <span class="text-gray-300" data-i18n="cage_sim_lbl">Local Lumbar Bend:</span>
+                                <span id="cage-sim-val" class="font-bold text-emerald-300">0%</span>
+                            </div>
+                            <input type="range" id="cage-sim-slider" min="0" max="100" step="5" value="0" class="w-full accent-emerald-400 cursor-pointer">
+                        </div>
+
+                        <div id="cage-proj-body" class="text-[11px] text-gray-200 space-y-0.5 border-t border-emerald-800/60 pt-1.5"></div>
+                        <div class="text-[9.5px] text-gray-400" data-i18n="cage_proj_note">Smooth local lumbar correction (no harsh osteotomy cut)</div>
                     </div>
                 </div>
             `;
@@ -790,9 +912,22 @@
                 applyPropToSelected('heightMm', state.heightMm);
             });
             document.getElementById('cage-w-slider').addEventListener('input', function() {
-                state.depthMm = Number(this.value) || 28;
+                state.depthMm = Number(this.value) || 26;
                 document.getElementById('cage-w-val').innerText = `${state.depthMm} mm`;
                 applyPropToSelected('depthMm', state.depthMm);
+            });
+            document.getElementById('cage-scale-slider').addEventListener('input', function() {
+                state.scaleMul = (Number(this.value) || 100) / 100;
+                document.getElementById('cage-scale-val').innerText = `${state.scaleMul.toFixed(2)}×`;
+                const sel = getSelectedCage();
+                if (sel) {
+                    sel.scaleMul = state.scaleMul;
+                    if (typeof draw === 'function') draw();
+                } else {
+                    // Si no hay seleccionada, aplicar a todas las cajas existentes
+                    getCages().forEach(c => { c.scaleMul = state.scaleMul; });
+                    if (typeof draw === 'function') draw();
+                }
             });
             document.getElementById('cage-rot-slider').addEventListener('input', function() {
                 state.rotDeg = Number(this.value) || 0;
@@ -803,6 +938,18 @@
                 state.showLabels = !!this.checked;
                 if (typeof draw === 'function') draw();
             });
+
+            document.getElementById('cage-sim-toggle').onclick = () => {
+                state.simPct = state.simPct > 0 ? 0 : 100;
+                refreshCageUI();
+                if (typeof draw === 'function') draw();
+            };
+            document.getElementById('cage-sim-slider').addEventListener('input', function() {
+                state.simPct = Number(this.value) || 0;
+                refreshCageUI();
+                if (typeof draw === 'function') draw();
+            });
+
             document.getElementById('cage-del-one').onclick = () => {
                 const sel = getSelectedCage();
                 if (!sel) return;
@@ -810,6 +957,7 @@
                 if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
                 const rem = getCages();
                 state.selectedId = rem.length ? rem[rem.length - 1].id : null;
+                if (!rem.length) state.simPct = 0;
                 refreshCageUI();
                 if (typeof draw === 'function') draw();
             };
@@ -817,6 +965,7 @@
                 measurements = measurements.filter(m => m.type !== 'cage');
                 if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
                 state.selectedId = null;
+                state.simPct = 0;
                 refreshCageUI();
                 if (typeof draw === 'function') draw();
             };
@@ -825,7 +974,7 @@
         }
 
         // ====================================================================
-        // 4. ENGANCHES CON RENDER, HIT-TEST Y ARRASTRE (MOUSE Y TÁCTIL)
+        // 5. ENGANCHES CON RENDER, HIT-TEST Y ARRASTRE (MOUSE Y TÁCTIL)
         // ====================================================================
         if (typeof draw === 'function') {
             const prevDraw = draw;
@@ -834,7 +983,7 @@
                 if (typeof bgImage !== 'undefined' && bgImage) {
                     const sc = baseScale * zoomScale;
                     ctx.save(); ctx.translate(panX, panY); ctx.scale(sc, sc);
-                    drawAllCages(ctx, measurements, window.cmPerPx, sc);
+                    drawAllCages(ctx, measurements, window.cmPerPx, sc, bgImage.height);
                     ctx.restore();
                     updateProjectionUI();
                 }
@@ -847,7 +996,7 @@
                 const res = prevRender.apply(this, arguments);
                 if (sData && sData.bgImage && sData.measurements) {
                     cCtx.save(); cCtx.translate(panXVal, panYVal); cCtx.scale(sc, sc);
-                    drawAllCages(cCtx, sData.measurements, sData.cmPerPx, sc);
+                    drawAllCages(cCtx, sData.measurements, sData.cmPerPx, sc, sData.bgImage.height);
                     cCtx.restore();
                 }
                 return res;
@@ -859,22 +1008,21 @@
             checkHit = function(x, y) {
                 const sc = baseScale * zoomScale;
                 const cages = getCages();
-                // Revisar en orden inverso (última colocada primero)
+                const imgH = (typeof bgImage !== 'undefined' && bgImage) ? bgImage.height : 1200;
                 for (let i = cages.length - 1; i >= 0; i--) {
                     const c = cages[i];
-                    // 1. Tirador de rotación si está seleccionada
+                    const vis = getCageVisualCenter(c, cages, imgH);
                     if (c.id === state.selectedId) {
-                        const h = getCageHandleWorld(c, window.cmPerPx, sc);
+                        const h = getCageHandleWorld(c, window.cmPerPx, sc, cages, imgH);
                         if (Math.hypot(x - h.x, y - h.y) < 16 / sc) {
                             return { type: 'cageRot', item: c };
                         }
                     }
-                    // 2. Cuerpo de la caja para moverla
-                    const wPx = mmToPx(c.depthMm || 28, window.cmPerPx);
-                    const hPx = mmToPx(c.heightMm || 10, window.cmPerPx);
+                    const wPx = mmToPx(c.depthMm || 26, window.cmPerPx, c.scaleMul || 1.0, imgH);
+                    const hPx = mmToPx(c.heightMm || 10, window.cmPerPx, c.scaleMul || 1.0, imgH);
                     const rot = -((c.rotDeg || 0) * Math.PI) / 180;
-                    const lx = (x - c.x) * Math.cos(rot) - (y - c.y) * Math.sin(rot);
-                    const ly = (x - c.x) * Math.sin(rot) + (y - c.y) * Math.cos(rot);
+                    const lx = (x - vis.x) * Math.cos(rot) - (y - vis.y) * Math.sin(rot);
+                    const ly = (x - vis.x) * Math.sin(rot) + (y - vis.y) * Math.cos(rot);
                     const pad = 10 / sc;
                     if (Math.abs(lx) <= (wPx / 2 + pad) && Math.abs(ly) <= (hPx / 2 + pad)) {
                         cageDragOffset = { dx: c.x - x, dy: c.y - y };
@@ -896,9 +1044,11 @@
             }
             if (dragObj.type === 'cageRot') {
                 const c = dragObj.item;
+                const imgH = (typeof bgImage !== 'undefined' && bgImage) ? bgImage.height : 1200;
+                const vis = getCageVisualCenter(c, getCages(), imgH);
                 const dir = c.view === 'lateral' ? (c.dir || 1) : 1;
-                let dx = (pos.x - c.x) * dir;
-                let dy = (pos.y - c.y) * dir;
+                let dx = (pos.x - vis.x) * dir;
+                let dy = (pos.y - vis.y) * dir;
                 let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
                 deg = Math.max(-45, Math.min(45, Math.round(deg)));
                 c.rotDeg = deg;
@@ -990,6 +1140,6 @@
             setLanguage(currentLang);
         }
     } catch (err) {
-        console.warn('Módulo cajas_intersomaticas:', err);
+        console.warn('Módulo cajas_intersomaticas V2:', err);
     }
 })();
