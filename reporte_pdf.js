@@ -1,7 +1,8 @@
 // ============================================================================
-// ACTUALIZACIÓN 4 V5 (reporte_pdf.js): GENERADOR DE REPORTE QUIRÚRGICO EN PDF
+// ACTUALIZACIÓN 4 V6 (reporte_pdf.js): REPORTE QUIRÚRGICO PDF PRO
 // - Separación estricta BASE (Pre-Op) vs LOGRADO (Post-Op medido)
-// - Captura en tiempo real de Ficha del Paciente (Nombre, Cédula/ID y Edad)
+// - Semáforo clínico (#2) + Logo y Perfil del Cirujano (#8)
+// - Perfil Sagital Teórico (Roussouly) y GAP Score automático (#9)
 // ============================================================================
 
 (function() {
@@ -14,6 +15,9 @@
             pdf_pat_sec: "Patient Data (Synced with 👤):",
             pdf_doc_lbl: "Surgeon Name & Specialty:",
             pdf_cli_lbl: "Medical Center / Institution:",
+            pdf_logo_lbl: "Surgeon / Clinic Logo (Saved automatically):",
+            pdf_logo_btn: "🖼️ Upload Logo",
+            pdf_logo_rm: "Remove",
             pdf_not_lbl: "Surgical Plan & Clinical Notes (ARS / Chart):",
             pdf_gen_btn: "🖨️ Generate Printable / Save as PDF Report"
         });
@@ -23,9 +27,21 @@
             pdf_pat_sec: "Datos del Paciente (Sincronizados con 👤):",
             pdf_doc_lbl: "Nombre del Cirujano / Especialidad:",
             pdf_cli_lbl: "Centro Médico / Institución:",
+            pdf_logo_lbl: "Logo del Cirujano / Clínica (Se guarda automático):",
+            pdf_logo_btn: "🖼️ Subir Logo",
+            pdf_logo_rm: "Quitar",
             pdf_not_lbl: "Plan Quirúrgico y Notas Clínicas (Historia / ARS):",
             pdf_gen_btn: "🖨️ Generar Vista de Impresión / Guardar PDF"
         });
+    }
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     // 1. LOCALIZAR EL MODAL DEL PACIENTE Y EXTRAER SUS CASILLAS CON PRECISIÓN
@@ -49,7 +65,7 @@
             'imageLoader', 'sw-angle-input', 'sw-angle-slider',
             'sl-rx-bright', 'sl-rx-contrast', 'imp-cor-slider',
             'pdf-pat-name', 'pdf-pat-id', 'pdf-pat-age',
-            'pdf-surgeon-name', 'pdf-clinic-name'
+            'pdf-surgeon-name', 'pdf-clinic-name', 'pdf-logo-input'
         ]);
 
         const patModal = getPatientModalElement();
@@ -165,7 +181,179 @@
         }
     }, true);
 
-    // 2. AGREGAR BOTÓN 📄 EN LA BARRA SUPERIOR Y DENTRO DEL MODAL DE GUARDADO
+    // 2. SEMÁFORO CLÍNICO (#2) + ROUSSOULY Y GAP SCORE (#9)
+    function parseNumeric(v) {
+        if (v === undefined || v === null || v === '') return NaN;
+        if (typeof v === 'number') return v;
+        const m = String(v).replace(',', '.').match(/-?\d+(\.\d+)?/);
+        return m ? parseFloat(m[0]) : NaN;
+    }
+
+    function evalClinicalBadge(param, rawVal, piVal) {
+        const num = parseNumeric(rawVal);
+        if (isNaN(num)) return null;
+
+        let level = null; // 'ok' | 'warn' | 'bad'
+        const hasPi = !isNaN(parseNumeric(piVal));
+        const pi = parseNumeric(piVal);
+
+        if (param === 'L1-S1' && hasPi) {
+            const diff = Math.abs(num - (pi * 0.6 + 30));
+            level = diff <= 5 ? 'ok' : (diff <= 10 ? 'warn' : 'bad');
+        } else if (param === 'L4-S1') {
+            level = (num >= 35 && num <= 40) ? 'ok' : ((num >= 30 && num <= 45) ? 'warn' : 'bad');
+        } else if ((param === 'L1-PA' || param === 'T4-PA') && hasPi) {
+            const diff = Math.abs(num - (pi * 0.5 - 19));
+            level = diff <= 3 ? 'ok' : (diff <= 6 ? 'warn' : 'bad');
+        } else if (param === 'MISMATCH') {
+            const a = Math.abs(num);
+            level = a <= 3 ? 'ok' : (a <= 6 ? 'warn' : 'bad');
+        } else if (param === 'C2 Tilt') {
+            level = (num >= -3 && num <= 1) ? 'ok' : ((num >= -6 && num <= 4) ? 'warn' : 'bad');
+        } else if (param === 'GT' && hasPi) {
+            const diff = Math.abs(num - (pi * 0.48 - 15));
+            level = diff <= 4 ? 'ok' : (diff <= 8 ? 'warn' : 'bad');
+        } else if (param === 'SVA') {
+            level = (num >= -5 && num <= 4) ? 'ok' : (((num > 4 && num <= 8) || (num < -5 && num >= -8)) ? 'warn' : 'bad');
+        }
+
+        if (!level) return null;
+        const palette = {
+            ok:   { bg: '#dcfce7', color: '#166534', dot: '#16a34a' },
+            warn: { bg: '#fef3c7', color: '#92400e', dot: '#d97706' },
+            bad:  { bg: '#fee2e2', color: '#991b1b', dot: '#dc2626' }
+        };
+        return palette[level];
+    }
+
+    function formatCellWithTrafficLight(text, param, rawVal, piVal, bold) {
+        const inner = bold ? `<strong>${text}</strong>` : text;
+        if (!text || text === '-') return inner;
+        const badge = evalClinicalBadge(param, rawVal, piVal);
+        if (!badge) return inner;
+        return `<span class="sp-pill" style="background:${badge.bg};color:${badge.color};"><span class="sp-dot" style="background:${badge.dot};"></span>${inner}</span>`;
+    }
+
+    function computeRoussoulyAndGap(resObj, ageStr, isEs) {
+        if (!resObj) return { roussouly: null, gap: null, missing: [] };
+        const pi = parseNumeric(resObj['PI']);
+        const ss = parseNumeric(resObj['SS']);
+        const ll = parseNumeric(resObj['L1-S1']);
+        const l4s1 = parseNumeric(resObj['L4-S1']);
+        const gt = parseNumeric(resObj['GT']);
+
+        let roussouly = null;
+        if (!isNaN(pi)) {
+            if (pi < 45) {
+                const sub = (!isNaN(ss) && ss >= 35)
+                    ? (isEs ? 'Tipo 3 (Antevertido / PI bajo)' : 'Type 3 (Anteverted / Low PI)')
+                    : (isEs ? 'Tipo 1 o Tipo 2 (PI bajo < 45°)' : 'Type 1 or Type 2 (Low PI < 45°)');
+                roussouly = sub;
+            } else if (pi <= 60) {
+                roussouly = isEs ? 'Tipo 3 (PI intermedio 45°–60°)' : 'Type 3 (Intermediate PI 45°–60°)';
+            } else {
+                roussouly = isEs ? 'Tipo 4 (PI alto > 60°)' : 'Type 4 (High PI > 60°)';
+            }
+        }
+
+        const missing = [];
+        if (isNaN(pi)) missing.push('PI');
+        if (isNaN(ss)) missing.push('SS');
+        if (isNaN(ll)) missing.push('L1-S1');
+        if (isNaN(l4s1)) missing.push('L4-S1');
+        if (isNaN(gt)) missing.push('GT');
+
+        if (missing.length > 0) {
+            return { roussouly, gap: null, missing };
+        }
+
+        const rpv = ss - (pi * 0.59 + 9);
+        const rpvPts = rpv < -15 ? 3 : (rpv < -7 ? 2 : (rpv <= 5 ? 0 : 1));
+
+        const rll = ll - (pi * 0.62 + 29);
+        const rllPts = rll < -25 ? 3 : (rll < -14 ? 2 : (rll <= 11 ? 0 : 3));
+
+        const ldi = ll !== 0 ? (l4s1 / ll) * 100 : 0;
+        const ldiPts = ldi < 40 ? 2 : (ldi < 50 ? 1 : (ldi <= 80 ? 0 : 3));
+
+        const rsa = gt - (pi * 0.48 - 15);
+        const rsaPts = rsa > 18 ? 3 : (rsa > 10 ? 1 : (rsa >= -7 ? 0 : 1));
+
+        const ageNum = parseInt(String(ageStr || '').replace(/\D/g, ''), 10);
+        const agePts = (!isNaN(ageNum) && ageNum >= 60) ? 1 : 0;
+
+        const score = rpvPts + rllPts + ldiPts + rsaPts + agePts;
+        let label, bg, color;
+        if (score <= 2) {
+            label = isEs ? 'Proporcionado (Riesgo bajo)' : 'Proportioned (Low risk)';
+            bg = '#dcfce7'; color = '#166534';
+        } else if (score <= 6) {
+            label = isEs ? 'Mod. Desproporcionado (Riesgo mod.)' : 'Mod. Disproportioned (Mod. risk)';
+            bg = '#fef3c7'; color = '#92400e';
+        } else {
+            label = isEs ? 'Sev. Desproporcionado (Riesgo alto)' : 'Sev. Disproportioned (High risk)';
+            bg = '#fee2e2'; color = '#991b1b';
+        }
+
+        return { roussouly, gap: { score, label, bg, color }, missing: [] };
+    }
+
+    // 3. GESTIÓN DE LOGO PROPIO DEL CIRUJANO / CLÍNICA (#8)
+    function refreshLogoPreview() {
+        const prev = document.getElementById('pdf-logo-preview');
+        const rmBtn = document.getElementById('pdf-logo-remove');
+        const saved = localStorage.getItem('sp_clinic_logo') || '';
+        if (prev) {
+            if (saved) {
+                prev.src = saved;
+                prev.classList.remove('hidden');
+            } else {
+                prev.src = '';
+                prev.classList.add('hidden');
+            }
+        }
+        if (rmBtn) {
+            rmBtn.classList.toggle('hidden', !saved);
+        }
+    }
+
+    function handleLogoUpload(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(ev) {
+            const img = new Image();
+            img.onload = function() {
+                const maxW = 320;
+                const maxH = 110;
+                let w = img.width;
+                let h = img.height;
+                const ratio = Math.min(maxW / w, maxH / h, 1);
+                w = Math.max(1, Math.round(w * ratio));
+                h = Math.max(1, Math.round(h * ratio));
+
+                const c = document.createElement('canvas');
+                c.width = w;
+                c.height = h;
+                const ctx = c.getContext('2d');
+                ctx.drawImage(img, 0, 0, w, h);
+
+                let dataUrl = c.toDataURL('image/png');
+                if (dataUrl.length > 140000) {
+                    dataUrl = c.toDataURL('image/jpeg', 0.85);
+                }
+                try {
+                    localStorage.setItem('sp_clinic_logo', dataUrl);
+                    refreshLogoPreview();
+                } catch (e) {
+                    alert(currentLang === 'es' ? 'Imagen demasiado grande para guardar en memoria local.' : 'Logo image is too large for local storage.');
+                }
+            };
+            img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+    }
+
+    // 4. AGREGAR BOTÓN 📄 EN LA BARRA SUPERIOR Y DENTRO DEL MODAL DE GUARDADO
     function injectPdfButtons() {
         const existingTopBtn = document.getElementById('btn-top-pdf');
         if (existingTopBtn) {
@@ -197,16 +385,16 @@
         }
     }
 
-    // 3. MODAL DE CONFIGURACIÓN DEL REPORTE CLÍNICO
+    // 5. MODAL DE CONFIGURACIÓN DEL REPORTE CLÍNICO
     const mainContainer = document.getElementById('canvas-container') || document.body;
     const pdfModal = document.createElement('div');
     pdfModal.id = 'pdf-report-modal';
     pdfModal.className = 'hidden fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm';
     pdfModal.innerHTML = `
-        <div class="bg-gray-900 border border-emerald-500 rounded-xl max-w-md w-full p-5 shadow-2xl space-y-3 text-xs text-gray-200">
+        <div class="bg-gray-900 border border-emerald-500 rounded-xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 shadow-2xl space-y-3 text-xs text-gray-200">
             <div class="flex justify-between items-center border-b border-gray-700 pb-2.5">
                 <h3 class="text-emerald-400 font-bold text-sm" data-i18n="pdf_modal_title">📄 Generar Reporte de Planificación Quirúrgica (PDF)</h3>
-                <button onclick="document.getElementById('pdf-report-modal').classList.add('hidden')" class="text-gray-400 hover:text-white bg-gray-800 px-2 py-0.5 rounded">×</button>
+                <button onclick="document.getElementById('pdf-report-modal').classList.add('hidden')" class="text-gray-400 hover:text-white bg-gray-800 px-2 py-0.5 rounded">&times;</button>
             </div>
             <div class="space-y-2.5">
                 <div class="bg-gray-800/60 border border-gray-700 rounded-lg p-2.5">
@@ -225,6 +413,15 @@
                     <label class="block text-[11px] text-gray-400 font-bold mb-1" data-i18n="pdf_cli_lbl">Centro Médico / Institución:</label>
                     <input type="text" id="pdf-clinic-name" placeholder="Clínica / Hospital..." class="w-full bg-gray-800 border border-gray-600 rounded px-2.5 py-1.5 text-white focus:outline-none focus:border-emerald-500">
                 </div>
+                <div class="bg-gray-800/60 border border-gray-700 rounded-lg p-2.5 space-y-1.5">
+                    <label class="block text-[10px] text-sky-400 font-bold uppercase" data-i18n="pdf_logo_lbl">Logo del Cirujano / Clínica (Se guarda automático):</label>
+                    <div class="flex items-center gap-2">
+                        <input type="file" id="pdf-logo-input" accept="image/*" class="hidden">
+                        <button type="button" id="pdf-logo-trigger" class="bg-sky-700 hover:bg-sky-600 text-white font-bold px-2.5 py-1 rounded text-[11px]" data-i18n="pdf_logo_btn">🖼️ Subir Logo</button>
+                        <button type="button" id="pdf-logo-remove" class="hidden bg-red-900/70 hover:bg-red-700 text-red-200 font-bold px-2 py-1 rounded text-[11px]" data-i18n="pdf_logo_rm">Quitar</button>
+                        <img id="pdf-logo-preview" src="" alt="Logo" class="hidden h-8 max-w-[110px] object-contain bg-white rounded px-1 py-0.5 ml-auto">
+                    </div>
+                </div>
                 <div>
                     <label class="block text-[11px] text-gray-400 font-bold mb-1" data-i18n="pdf_not_lbl">Plan Quirúrgico y Notas Clínicas (Historia / ARS):</label>
                     <textarea id="pdf-surg-notes" rows="3" placeholder="Ej: Artrodesis vertebral posterior + Osteotomías correctivas tipo Schwab..." class="w-full bg-gray-800 border border-gray-600 rounded px-2.5 py-1.5 text-white focus:outline-none focus:border-emerald-500"></textarea>
@@ -234,6 +431,20 @@
         </div>
     `;
     mainContainer.appendChild(pdfModal);
+
+    document.getElementById('pdf-logo-trigger').onclick = function() {
+        document.getElementById('pdf-logo-input').click();
+    };
+    document.getElementById('pdf-logo-input').onchange = function(e) {
+        if (e.target.files && e.target.files[0]) {
+            handleLogoUpload(e.target.files[0]);
+            e.target.value = '';
+        }
+    };
+    document.getElementById('pdf-logo-remove').onclick = function() {
+        localStorage.removeItem('sp_clinic_logo');
+        refreshLogoPreview();
+    };
 
     window.openPdfReportModal = function() {
         if (!bgImage && !stageData.pre.bgImage && !stageData.post.bgImage) {
@@ -247,10 +458,11 @@
 
         document.getElementById('pdf-surgeon-name').value = localStorage.getItem('sp_surgeon') || '';
         document.getElementById('pdf-clinic-name').value  = localStorage.getItem('sp_clinic')  || '';
+        refreshLogoPreview();
         document.getElementById('pdf-report-modal').classList.remove('hidden');
     };
 
-    // 4. CAPTURAR IMAGEN LIMPIA Y GENERAR REPORTE TAMAÑO CARTA
+    // 6. CAPTURAR IMAGEN LIMPIA Y GENERAR REPORTE TAMAÑO CARTA
     function captureStageDataURL(stKey) {
         let sData = (stKey === currentStage)
             ? { bgImage, measurements, gazeDirection, cmPerPx: window.cmPerPx, ostSimActive: window.ostSimActive }
@@ -277,6 +489,8 @@
         const surgeon = document.getElementById('pdf-surgeon-name').value.trim();
         const clinic  = document.getElementById('pdf-clinic-name').value.trim();
         const notes   = document.getElementById('pdf-surg-notes').value.trim();
+        const logoDataUrl = localStorage.getItem('sp_clinic_logo') || '';
+
         localStorage.setItem('sp_surgeon', surgeon);
         localStorage.setItem('sp_clinic', clinic);
         document.getElementById('pdf-report-modal').classList.add('hidden');
@@ -341,12 +555,29 @@
             return `${fv(obj, k1, u)} / ${fv(obj, k2, u)}`;
         };
 
-        const baseMismatch = (baseRes['T4-PA'] !== undefined && baseRes['L1-PA'] !== undefined)
-            ? `${fmtInt(baseRes['T4-PA'] - baseRes['L1-PA'])}°`
-            : '-';
-        const postMismatch = (postRes['T4-PA'] !== undefined && postRes['L1-PA'] !== undefined)
-            ? `${fmtInt(postRes['T4-PA'] - postRes['L1-PA'])}°`
-            : '-';
+        const baseMisNum = (baseRes['T4-PA'] !== undefined && baseRes['L1-PA'] !== undefined) ? (baseRes['T4-PA'] - baseRes['L1-PA']) : undefined;
+        const postMisNum = (postRes['T4-PA'] !== undefined && postRes['L1-PA'] !== undefined) ? (postRes['T4-PA'] - postRes['L1-PA']) : undefined;
+        const baseMismatch = baseMisNum !== undefined ? `${fmtInt(baseMisNum)}°` : '-';
+        const postMismatch = postMisNum !== undefined ? `${fmtInt(postMisNum)}°` : '-';
+
+        // Análisis Roussouly + GAP Score (#9)
+        const baseProfile = computeRoussoulyAndGap(baseRes, patAge, isEs);
+        const postProfile = Object.keys(postRes).length ? computeRoussoulyAndGap(postRes, patAge, isEs) : { roussouly: null, gap: null, missing: [] };
+        const roussoulyText = baseProfile.roussouly || postProfile.roussouly || (isEs ? 'Medir PI para clasificar' : 'Measure PI to classify');
+
+        let gapSummaryHtml = '';
+        if (baseProfile.gap && postProfile.gap) {
+            gapSummaryHtml =
+                `<div><strong>GAP Base:</strong> <span class="sp-pill" style="background:${baseProfile.gap.bg};color:${baseProfile.gap.color};">${baseProfile.gap.score}/13 • ${escapeHtml(baseProfile.gap.label)}</span></div>` +
+                `<div style="margin-top:3px"><strong>GAP ${escapeHtml(achievedHeader)}:</strong> <span class="sp-pill" style="background:${postProfile.gap.bg};color:${postProfile.gap.color};">${postProfile.gap.score}/13 • ${escapeHtml(postProfile.gap.label)}</span></div>`;
+        } else if (postProfile.gap) {
+            gapSummaryHtml = `<div><strong>GAP ${escapeHtml(achievedHeader)}:</strong> <span class="sp-pill" style="background:${postProfile.gap.bg};color:${postProfile.gap.color};">${postProfile.gap.score}/13 • ${escapeHtml(postProfile.gap.label)}</span></div>`;
+        } else if (baseProfile.gap) {
+            gapSummaryHtml = `<div><strong>GAP Base:</strong> <span class="sp-pill" style="background:${baseProfile.gap.bg};color:${baseProfile.gap.color};">${baseProfile.gap.score}/13 • ${escapeHtml(baseProfile.gap.label)}</span></div>`;
+        } else {
+            const miss = (baseProfile.missing.length ? baseProfile.missing : ['PI', 'SS', 'L1-S1', 'L4-S1', 'GT']).join(', ');
+            gapSummaryHtml = `<div style="color:#64748b"><strong>GAP Score:</strong> ${isEs ? 'Falta medir' : 'Pending'} (${escapeHtml(miss)})</div>`;
+        }
 
         const osts = preMeas.filter(m => m.type === 'osteotomy' && m.points && m.points.length === 3);
         const totalOstDeg = osts.reduce((acc, o) => acc + (typeof computeOsteotomyGeometry === 'function' ? Math.round(computeOsteotomyGeometry(o, true).deg) : 0), 0);
@@ -381,25 +612,31 @@
         if (!win) { alert('Please allow pop-ups to generate the PDF report.'); return; }
 
         win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">
-        <title>SpinePlan_Report_${patName.replace(/\s+/g, '_')}</title>
+        <title>SpinePlan_Report_${escapeHtml(patName.replace(/\s+/g, '_'))}</title>
         <style>
             @page { size: letter portrait; margin: 12mm 14mm; }
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 0 10px; font-size: 11px; }
-            .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #0f172a; padding: 0 50px 8px 10px; margin-bottom: 10px; }
+            .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #0f172a; padding: 0 10px 8px 10px; margin-bottom: 10px; gap: 12px; }
             .brand { font-size: 18px; font-weight: 800; color: #0284c7; letter-spacing: 0.5px; }
             .sub { font-size: 10px; color: #475569; font-weight: 600; text-transform: uppercase; }
-            .doc-info { text-align: right; margin-right: 25px; }
+            .doc-wrap { display: flex; align-items: center; gap: 10px; }
+            .doc-logo { max-height: 44px; max-width: 110px; object-fit: contain; }
+            .doc-info { text-align: right; }
             .pat-bar { display: grid; grid-template-columns: 1.6fr 1.2fr 0.8fr 1fr; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 12px; margin-bottom: 10px; font-size: 11px; }
-            .grid-main { display: grid; grid-template-columns: 54% 44%; gap: 2%; align-items: start; }
+            .grid-main { display: grid; grid-template-columns: 52% 46%; gap: 2%; align-items: start; }
             .img-box { background: #020617; border-radius: 6px; padding: 6px; text-align: center; border: 1px solid #334155; }
             .img-box img { max-width: 100%; max-height: 430px; object-fit: contain; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 10.5px; }
-            th { background: #0f172a; color: #fff; text-align: left; padding: 5px 6px; font-size: 10px; text-transform: uppercase; }
-            td { padding: 4.5px 6px; border-bottom: 1px solid #e2e8f0; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 10.5px; }
+            th { background: #0f172a; color: #fff; text-align: left; padding: 5px 5px; font-size: 9.5px; text-transform: uppercase; }
+            td { padding: 4px 5px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
             tr:nth-child(even) { background: #f8fafc; }
-            .box-sec { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 9px; margin-bottom: 8px; background: #fff; }
-            .box-title { font-weight: 700; font-size: 10px; text-transform: uppercase; color: #0284c7; margin-bottom: 4px; border-bottom: 1px solid #e2e8f0; padding-bottom: 2px; }
-            .sig-row { margin-top: 26px; display: flex; justify-content: space-between; align-items: flex-end; padding: 12px 75px 0 15px; }
+            .sp-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 999px; font-size: 10px; line-height: 1.35; white-space: nowrap; }
+            .sp-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+            .legend-row { display: flex; gap: 10px; font-size: 9px; color: #475569; margin: -4px 0 8px 2px; flex-wrap: wrap; }
+            .box-sec { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 9px; margin-bottom: 7px; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+            .box-title { font-weight: 700; font-size: 9.5px; text-transform: uppercase; color: #0284c7; margin-bottom: 4px; border-bottom: 1px solid #e2e8f0; padding-bottom: 2px; }
+            .sig-row { margin-top: 24px; display: flex; justify-content: space-between; align-items: flex-end; padding: 12px 40px 0 15px; break-inside: avoid; page-break-inside: avoid; }
             .sig-line { width: 230px; border-top: 1.5px solid #0f172a; text-align: center; padding-top: 5px; font-weight: 700; }
             .no-print { text-align: center; padding: 10px; background: #0f172a; margin-bottom: 12px; border-radius: 6px; }
             .btn-p { background: #10b981; color: #fff; border: none; padding: 8px 18px; border-radius: 5px; font-weight: bold; cursor: pointer; font-size: 12px; }
@@ -413,17 +650,20 @@
                     <div class="brand">SpinePlan Pro</div>
                     <div class="sub">${isEs ? 'Reporte de Planificación Quirúrgica y Balance Espinopélvico' : 'Surgical Planning & Spinopelvic Alignment Report'}</div>
                 </div>
-                <div class="doc-info">
-                    <div style="font-weight:700;font-size:12px">${surgeon || (isEs ? 'Cirugía de Columna Vertebral' : 'Spine Surgery Department')}</div>
-                    <div style="color:#475569">${clinic || ''}</div>
-                    <div style="color:#64748b;font-size:10px">${dateStr}</div>
+                <div class="doc-wrap">
+                    <div class="doc-info">
+                        <div style="font-weight:700;font-size:12px">${escapeHtml(surgeon || (isEs ? 'Cirugía de Columna Vertebral' : 'Spine Surgery Department'))}</div>
+                        <div style="color:#475569">${escapeHtml(clinic || '')}</div>
+                        <div style="color:#64748b;font-size:10px">${escapeHtml(dateStr)}</div>
+                    </div>
+                    ${logoDataUrl ? `<img src="${logoDataUrl}" class="doc-logo" alt="Logo">` : ''}
                 </div>
             </div>
             <div class="pat-bar">
-                <div><strong>${isEs ? 'Paciente' : 'Patient'}:</strong> ${patName}</div>
-                <div><strong>ID / HC:</strong> ${patId}</div>
-                <div><strong>${isEs ? 'Edad' : 'Age'}:</strong> ${patAge}</div>
-                <div><strong>${isEs ? 'Estado' : 'Stage'}:</strong> ${stageLabel}</div>
+                <div><strong>${isEs ? 'Paciente' : 'Patient'}:</strong> ${escapeHtml(patName)}</div>
+                <div><strong>ID / HC:</strong> ${escapeHtml(patId)}</div>
+                <div><strong>${isEs ? 'Edad' : 'Age'}:</strong> ${escapeHtml(patAge)}</div>
+                <div><strong>${isEs ? 'Estado' : 'Stage'}:</strong> ${escapeHtml(stageLabel)}</div>
             </div>
             <div class="grid-main">
                 <div class="img-box">
@@ -433,37 +673,47 @@
                 </div>
                 <div>
                     <table>
-                        <thead><tr><th>${isEs ? 'Parámetro' : 'Parameter'}</th><th>Base</th><th>Ideal</th><th>${achievedHeader}</th></tr></thead>
+                        <thead><tr><th>${isEs ? 'Parámetro' : 'Parameter'}</th><th>Base</th><th>Ideal</th><th>${escapeHtml(achievedHeader)}</th></tr></thead>
                         <tbody>
                             <tr><td><strong>PI</strong></td><td>${fv(baseRes,'PI')}</td><td>${idealPI}</td><td><strong>${fv(postRes,'PI')}</strong></td></tr>
                             <tr><td><strong>PT / SS</strong></td><td>${fvPair(baseRes,'PT','SS')}</td><td>-</td><td><strong>${fvPair(postRes,'PT','SS')}</strong></td></tr>
-                            <tr><td><strong>L1-S1 (LL)</strong></td><td>${fv(baseRes,'L1-S1')}</td><td>${idealLL}</td><td><strong>${fv(postRes,'L1-S1')}</strong></td></tr>
-                            <tr><td><strong>L4-S1</strong></td><td>${fv(baseRes,'L4-S1')}</td><td>35° - 40°</td><td><strong>${fv(postRes,'L4-S1')}</strong></td></tr>
-                            <tr><td><strong>L1-PA</strong></td><td>${fv(baseRes,'L1-PA')}</td><td>${idealPA}</td><td><strong>${fv(postRes,'L1-PA')}</strong></td></tr>
-                            <tr><td><strong>T4-PA</strong></td><td>${fv(baseRes,'T4-PA')}</td><td>${idealPA}</td><td><strong>${fv(postRes,'T4-PA')}</strong></td></tr>
-                            <tr><td><strong>Mismatch (T4-L1)</strong></td><td>${baseMismatch}</td><td>< 3°</td><td><strong>${postMismatch}</strong></td></tr>
-                            <tr><td><strong>C2 Tilt</strong></td><td>${fv(baseRes,'C2 Tilt')}</td><td>1° / -3°</td><td><strong>${fv(postRes,'C2 Tilt')}</strong></td></tr>
-                            <tr><td><strong>Global Tilt (GT)</strong></td><td>${fv(baseRes,'GT')}</td><td>${idealGT}</td><td><strong>${fv(postRes,'GT')}</strong></td></tr>
-                            <tr><td><strong>SVA / cSVA</strong></td><td>${fvPair(baseRes,'SVA','cSVA','')}</td><td>< 4 cm</td><td><strong>${fvPair(postRes,'SVA','cSVA','')}</strong></td></tr>
+                            <tr><td><strong>L1-S1 (LL)</strong></td><td>${formatCellWithTrafficLight(fv(baseRes,'L1-S1'), 'L1-S1', baseRes['L1-S1'], pi, false)}</td><td>${idealLL}</td><td>${formatCellWithTrafficLight(fv(postRes,'L1-S1'), 'L1-S1', postRes['L1-S1'], pi, true)}</td></tr>
+                            <tr><td><strong>L4-S1</strong></td><td>${formatCellWithTrafficLight(fv(baseRes,'L4-S1'), 'L4-S1', baseRes['L4-S1'], pi, false)}</td><td>35° - 40°</td><td>${formatCellWithTrafficLight(fv(postRes,'L4-S1'), 'L4-S1', postRes['L4-S1'], pi, true)}</td></tr>
+                            <tr><td><strong>L1-PA</strong></td><td>${formatCellWithTrafficLight(fv(baseRes,'L1-PA'), 'L1-PA', baseRes['L1-PA'], pi, false)}</td><td>${idealPA}</td><td>${formatCellWithTrafficLight(fv(postRes,'L1-PA'), 'L1-PA', postRes['L1-PA'], pi, true)}</td></tr>
+                            <tr><td><strong>T4-PA</strong></td><td>${formatCellWithTrafficLight(fv(baseRes,'T4-PA'), 'T4-PA', baseRes['T4-PA'], pi, false)}</td><td>${idealPA}</td><td>${formatCellWithTrafficLight(fv(postRes,'T4-PA'), 'T4-PA', postRes['T4-PA'], pi, true)}</td></tr>
+                            <tr><td><strong>Mismatch (T4-L1)</strong></td><td>${formatCellWithTrafficLight(baseMismatch, 'MISMATCH', baseMisNum, pi, false)}</td><td>&lt; 3°</td><td>${formatCellWithTrafficLight(postMismatch, 'MISMATCH', postMisNum, pi, true)}</td></tr>
+                            <tr><td><strong>C2 Tilt</strong></td><td>${formatCellWithTrafficLight(fv(baseRes,'C2 Tilt'), 'C2 Tilt', baseRes['C2 Tilt'], pi, false)}</td><td>1° / -3°</td><td>${formatCellWithTrafficLight(fv(postRes,'C2 Tilt'), 'C2 Tilt', postRes['C2 Tilt'], pi, true)}</td></tr>
+                            <tr><td><strong>Global Tilt (GT)</strong></td><td>${formatCellWithTrafficLight(fv(baseRes,'GT'), 'GT', baseRes['GT'], pi, false)}</td><td>${idealGT}</td><td>${formatCellWithTrafficLight(fv(postRes,'GT'), 'GT', postRes['GT'], pi, true)}</td></tr>
+                            <tr><td><strong>SVA / cSVA</strong></td><td>${formatCellWithTrafficLight(fvPair(baseRes,'SVA','cSVA',''), 'SVA', baseRes['SVA'], pi, false)}</td><td>&lt; 4 cm</td><td>${formatCellWithTrafficLight(fvPair(postRes,'SVA','cSVA',''), 'SVA', postRes['SVA'], pi, true)}</td></tr>
                         </tbody>
                     </table>
-                    <div class="box-sec">
-                        <div class="box-title">${isEs ? 'Osteotomías Planeadas (Schwab, 2014)' : 'Planned Osteotomies (Schwab, 2014)'}</div>
-                        <div>${ostSummary}</div>
+                    <div class="legend-row">
+                        <span><span class="sp-dot" style="background:#16a34a"></span> ${isEs ? 'En objetivo' : 'On target'}</span>
+                        <span><span class="sp-dot" style="background:#d97706"></span> ${isEs ? 'Límite' : 'Borderline'}</span>
+                        <span><span class="sp-dot" style="background:#dc2626"></span> ${isEs ? 'Desbalance' : 'Out of target'}</span>
                     </div>
-                    <div class="box-sec">
+                    <div class="box-sec sp-keep-together">
+                        <div class="box-title">${isEs ? 'Perfil Sagital Teórico (Roussouly) y GAP Score' : 'Theoretical Sagittal Profile (Roussouly) & GAP Score'}</div>
+                        <div style="margin-bottom:4px"><strong>${isEs ? 'Roussouly Teórico' : 'Theoretical Roussouly'}:</strong> ${escapeHtml(roussoulyText)}</div>
+                        ${gapSummaryHtml}
+                    </div>
+                    <div class="box-sec sp-keep-together">
+                        <div class="box-title">${isEs ? 'Osteotomías Planeadas (Schwab, 2014)' : 'Planned Osteotomies (Schwab, 2014)'}</div>
+                        <div>${escapeHtml(ostSummary)}</div>
+                    </div>
+                    <div class="box-sec sp-keep-together">
                         <div class="box-title">${isEs ? 'Instrumentación (Tornillos y Barras)' : 'Construct (Pedicle Screws & Rods)'}</div>
-                        <div>${rodSummary}</div>
+                        <div>${escapeHtml(rodSummary)}</div>
                     </div>
                     <div class="box-sec">
                         <div class="box-title">${isEs ? 'Plan Quirúrgico / Justificación Clínica (ARS)' : 'Surgical Plan & Clinical Notes'}</div>
-                        <div style="min-height:45px;white-space:pre-wrap">${notes || (isEs ? 'Paciente con desbalance espinopélvico / deformidad vertebral tributario de corrección e instrumentación quirúrgica.' : 'Surgical candidate for spinopelvic realignment and instrumentation.')}</div>
+                        <div style="min-height:45px;white-space:pre-wrap">${escapeHtml(notes || (isEs ? 'Paciente con desbalance espinopélvico / deformidad vertebral tributario de corrección e instrumentación quirúrgica.' : 'Surgical candidate for spinopelvic realignment and instrumentation.'))}</div>
                     </div>
                 </div>
             </div>
             <div class="sig-row">
                 <div style="color:#64748b;font-size:9.5px">Generated by <strong>SpinePlan Pro</strong> • Precision Spine Surgery Software</div>
-                <div class="sig-line">${surgeon || (isEs ? 'Firma y Sello del Cirujano' : 'Surgeon Signature & Stamp')}</div>
+                <div class="sig-line">${escapeHtml(surgeon || (isEs ? 'Firma y Sello del Cirujano' : 'Surgeon Signature & Stamp'))}</div>
             </div>
         </body></html>`);
         win.document.close();
