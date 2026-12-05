@@ -1,8 +1,8 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE (autosave_pro.js): AUTO-GUARDADO SILENCIOSO (MEJORA #1)
-// - Protege radiografías y mediciones contra recargas accidentales en iPhone/Safari y PC
-// - Guarda automáticamente en IndexedDB local (sin saturar localStorage)
-// - Ofrece banner discreto para recuperar el borrador al volver a abrir la app
+// MÓDULO INDEPENDIENTE V2 (autosave_pro.js): AUTO-GUARDADO SILENCIOSO CORREGIDO
+// - Corrige defectos de paneo / zoom / escala al restaurar en PC, tablet y celular
+// - Inicializa correctamente canvas, baseScale, panX, panY y oculta overlays vacíos
+// - Limpia estados transitorios (simulaciones/trazos) y guarda solo cuando hay cambios
 // ============================================================================
 
 (function() {
@@ -15,6 +15,7 @@
         const imgDataCache = new WeakMap();
         let saveTimer = null;
         let isRestoring = false;
+        let lastSavedSig = '';
 
         function getLang() {
             try {
@@ -59,6 +60,7 @@
         }
 
         async function clearDraft() {
+            lastSavedSig = '';
             try {
                 const db = await openDB();
                 return new Promise((resolve) => {
@@ -101,6 +103,37 @@
             }
         }
 
+        // Limpia propiedades transitorias de simulación o trazado a medio hacer
+        function sanitizeMeasurements(list) {
+            if (!Array.isArray(list)) return [];
+            const clean = [];
+            list.forEach(m => {
+                if (!m || typeof m !== 'object') return;
+                const copy = cloneSafe(m, null);
+                if (!copy) return;
+                // Si existían puntos base guardados por simulación activa, restaurar los base
+                if (Array.isArray(copy._cageBasePoints)) {
+                    copy.points = copy._cageBasePoints;
+                    delete copy._cageBasePoints;
+                }
+                if (copy._cageBaseTextPos) {
+                    copy.textPos = copy._cageBaseTextPos;
+                    delete copy._cageBaseTextPos;
+                }
+                if (Array.isArray(copy._cageBaseScrewVecs)) {
+                    copy.screwVecs = copy._cageBaseScrewVecs;
+                    delete copy._cageBaseScrewVecs;
+                }
+                if (Array.isArray(copy._corBasePoints)) {
+                    copy.points = copy._corBasePoints;
+                    delete copy._corBasePoints;
+                }
+                delete copy.tempPoint;
+                clean.push(copy);
+            });
+            return clean;
+        }
+
         function captureStagePayload(stKey) {
             const cur = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
             const st = (typeof stageData !== 'undefined' && stageData) ? stageData : { pre: {}, post: {} };
@@ -110,8 +143,7 @@
                     measurements: (typeof measurements !== 'undefined') ? measurements : [],
                     results: window.currentResults || {},
                     gazeDirection: (typeof gazeDirection !== 'undefined') ? gazeDirection : 1,
-                    cmPerPx: window.cmPerPx || null,
-                    ostSimActive: !!window.ostSimActive
+                    cmPerPx: window.cmPerPx || null
                 }
                 : (st[stKey] || {});
 
@@ -121,31 +153,62 @@
 
             return {
                 imgDataUrl: imgUrl,
-                measurements: cloneSafe(src.measurements || [], []),
+                imgW: src.bgImage.naturalWidth || src.bgImage.width || 0,
+                imgH: src.bgImage.naturalHeight || src.bgImage.height || 0,
+                measurements: sanitizeMeasurements(src.measurements || []),
                 results: cloneSafe(src.results || {}, {}),
                 gazeDirection: src.gazeDirection || 1,
                 cmPerPx: src.cmPerPx || null,
-                ostSimActive: !!src.ostSimActive
+                ostSimActive: false
             };
         }
 
-        async function saveCurrentDraftNow() {
+        function computeStateSignature() {
+            try {
+                const cur = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
+                const preHas = (cur === 'pre' && typeof bgImage !== 'undefined' && !!bgImage) || !!(typeof stageData !== 'undefined' && stageData && stageData.pre && stageData.pre.bgImage);
+                const postHas = (cur === 'post' && typeof bgImage !== 'undefined' && !!bgImage) || !!(typeof stageData !== 'undefined' && stageData && stageData.post && stageData.post.bgImage);
+                if (!preHas && !postHas) return '';
+                const curMeas = (typeof measurements !== 'undefined' && Array.isArray(measurements)) ? measurements : [];
+                const preM = cur === 'pre' ? curMeas : ((typeof stageData !== 'undefined' && stageData && stageData.pre && stageData.pre.measurements) || []);
+                const postM = cur === 'post' ? curMeas : ((typeof stageData !== 'undefined' && stageData && stageData.post && stageData.post.measurements) || []);
+                const pat = window._spPatientCache || {};
+                return JSON.stringify({
+                    cur, preHas, postHas,
+                    preLen: preM.length,
+                    postLen: postM.length,
+                    prePts: preM.map(m => [m.id, m.type, m.x, m.y, m.angleDeg, m.points ? m.points.length : 0, m.points && m.points[0] ? Math.round(m.points[0].x) : 0]),
+                    postPts: postM.map(m => [m.id, m.type, m.x, m.y, m.angleDeg, m.points ? m.points.length : 0, m.points && m.points[0] ? Math.round(m.points[0].x) : 0]),
+                    pat
+                });
+            } catch (e) {
+                return String(Date.now());
+            }
+        }
+
+        async function saveCurrentDraftNow(force) {
             if (isRestoring) return;
             try {
+                const sig = computeStateSignature();
+                if (!sig) return;
+                if (!force && sig === lastSavedSig) return;
+
                 const prePayload = captureStagePayload('pre');
                 const postPayload = captureStagePayload('post');
                 if (!prePayload && !postPayload) return;
 
                 const patCache = window._spPatientCache || {};
+                const curSt = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
                 const record = {
                     id: DRAFT_KEY,
                     ts: Date.now(),
-                    stage: (typeof currentStage !== 'undefined') ? currentStage : 'pre',
+                    stage: (curSt === 'post') ? 'post' : 'pre',
                     patient: cloneSafe(patCache, { name: '', id: '', age: '' }),
                     pre: prePayload,
                     post: postPayload
                 };
                 await putDraft(record);
+                lastSavedSig = sig;
             } catch (e) {
                 console.warn('Autosave skipped:', e);
             }
@@ -154,17 +217,143 @@
         function scheduleAutosave(delayMs) {
             if (isRestoring) return;
             if (saveTimer) clearTimeout(saveTimer);
-            saveTimer = setTimeout(saveCurrentDraftNow, delayMs || 2500);
+            saveTimer = setTimeout(() => saveCurrentDraftNow(false), delayMs || 2200);
         }
 
         function loadImageAsync(dataUrl) {
             return new Promise((resolve) => {
                 if (!dataUrl) { resolve(null); return; }
                 const img = new Image();
-                img.onload = () => resolve(img);
+                img.onload = () => {
+                    if (typeof img.decode === 'function') {
+                        img.decode().then(() => resolve(img)).catch(() => resolve(img));
+                    } else {
+                        resolve(img);
+                    }
+                };
                 img.onerror = () => resolve(null);
                 img.src = dataUrl;
             });
+        }
+
+        // Inicialización exacta del lienzo y la cámara (PC, tablet y celular)
+        function resetInteractiveCameraAndCanvas(activeImg) {
+            if (!activeImg) return;
+
+            // 1. Limpiar cualquier estado de herramienta / arrastre / comparación
+            try { if (typeof deactivateTool === 'function') deactivateTool(); } catch (e) {}
+            try { if (typeof activeTool !== 'undefined') activeTool = null; } catch (e) {}
+            try { if (typeof currentMeasurement !== 'undefined') currentMeasurement = null; } catch (e) {}
+            try { if (typeof dragObj !== 'undefined') dragObj = null; } catch (e) {}
+            try { if (typeof clickIntent !== 'undefined') clickIntent = null; } catch (e) {}
+            try { if (typeof isPanning !== 'undefined') isPanning = false; } catch (e) {}
+            try { if (typeof isDragging !== 'undefined') isDragging = false; } catch (e) {}
+            try { if (typeof compareMode !== 'undefined') compareMode = false; } catch (e) {}
+            try { if (typeof isCompareMode !== 'undefined') isCompareMode = false; } catch (e) {}
+            try {
+                window.ostSimActive = false;
+                window.coronalCorrPct = 0;
+                window.cageSimActive = false;
+            } catch (e) {}
+
+            // 2. Ocultar cualquier overlay de pantalla vacía que pueda interceptar clics/toques
+            const container = document.getElementById('canvas-container') || (typeof canvas !== 'undefined' && canvas ? canvas.parentElement : null);
+            const knownEmptyIds = [
+                'empty-state', 'upload-prompt', 'canvas-placeholder', 'drop-zone',
+                'welcome-overlay', 'no-image-msg', 'upload-overlay', 'initial-prompt'
+            ];
+            knownEmptyIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.add('hidden');
+            });
+            if (container) {
+                Array.from(container.children).forEach(ch => {
+                    if (!ch || ch.tagName === 'CANVAS' || ch.tagName === 'INPUT') return;
+                    const idCls = `${ch.id || ''} ${ch.className || ''}`.toLowerCase();
+                    if (/empty|placeholder|upload-prompt|drop-zone|no-image/.test(idCls)) {
+                        ch.classList.add('hidden');
+                    }
+                });
+            }
+
+            // 3. Asegurar dimensiones exactas del canvas y touch-action limpio
+            if (typeof canvas !== 'undefined' && canvas) {
+                canvas.classList.remove('hidden');
+                canvas.style.pointerEvents = 'auto';
+                canvas.style.touchAction = 'none';
+
+                if (container) {
+                    const rect = container.getBoundingClientRect();
+                    const cw = Math.round(rect.width || container.clientWidth || window.innerWidth);
+                    const ch = Math.round(rect.height || container.clientHeight || (window.innerHeight - 60));
+                    if (cw > 40 && ch > 40) {
+                        canvas.width = cw;
+                        canvas.height = ch;
+                    }
+                }
+            }
+
+            // 4. Llamar primero a la función nativa de ajuste/redimensión si existe
+            if (typeof resizeCanvas === 'function') {
+                try { resizeCanvas(); } catch (e) {}
+            }
+            if (typeof resetView === 'function') {
+                try { resetView(); } catch (e) {}
+            } else if (typeof fitImageToCanvas === 'function') {
+                try { fitImageToCanvas(); } catch (e) {}
+            } else if (typeof fitToScreen === 'function') {
+                try { fitToScreen(); } catch (e) {}
+            } else if (typeof resetZoom === 'function') {
+                try { resetZoom(); } catch (e) {}
+            }
+
+            // 5. Garantizar baseScale, zoomScale, panX y panY válidos y centrados
+            const imgW = activeImg.naturalWidth || activeImg.width || 0;
+            const imgH = activeImg.naturalHeight || activeImg.height || 0;
+            if (typeof canvas !== 'undefined' && canvas && imgW > 0 && imgH > 0 && canvas.width > 0 && canvas.height > 0) {
+                const exactFit = Math.min(canvas.width / imgW, canvas.height / imgH) * 0.96;
+                const curBase = (typeof baseScale !== 'undefined') ? Number(baseScale) : NaN;
+                const badBase = !isFinite(curBase) || curBase <= 0 || Math.abs(curBase - exactFit) / exactFit > 0.35;
+
+                if (badBase) {
+                    try { if (typeof baseScale !== 'undefined') baseScale = exactFit; } catch (e) {}
+                    try { if (typeof zoomScale !== 'undefined') zoomScale = 1; } catch (e) {}
+                    try { if (typeof panX !== 'undefined') panX = (canvas.width - imgW * exactFit) / 2; } catch (e) {}
+                    try { if (typeof panY !== 'undefined') panY = (canvas.height - imgH * exactFit) / 2; } catch (e) {}
+                } else {
+                    const z = (typeof zoomScale !== 'undefined' && isFinite(zoomScale) && zoomScale > 0) ? zoomScale : 1;
+                    const px = (typeof panX !== 'undefined') ? Number(panX) : NaN;
+                    const py = (typeof panY !== 'undefined') ? Number(panY) : NaN;
+                    if (!isFinite(px) || !isFinite(py)) {
+                        try { if (typeof zoomScale !== 'undefined') zoomScale = 1; } catch (e) {}
+                        try { if (typeof panX !== 'undefined') panX = (canvas.width - imgW * curBase) / 2; } catch (e) {}
+                        try { if (typeof panY !== 'undefined') panY = (canvas.height - imgH * curBase) / 2; } catch (e) {}
+                    } else if (z !== 1) {
+                        try { if (typeof zoomScale !== 'undefined') zoomScale = 1; } catch (e) {}
+                        try { if (typeof panX !== 'undefined') panX = (canvas.width - imgW * curBase) / 2; } catch (e) {}
+                        try { if (typeof panY !== 'undefined') panY = (canvas.height - imgH * curBase) / 2; } catch (e) {}
+                    }
+                }
+            }
+        }
+
+        function hydratePatientFields(pat) {
+            if (!pat || typeof pat !== 'object') return;
+            window._spPatientCache = {
+                name: pat.name || '',
+                id: pat.id || '',
+                age: pat.age || ''
+            };
+            const trySet = (ids, val) => {
+                if (!val) return;
+                ids.forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el && el.tagName === 'INPUT' && !el.value) el.value = val;
+                });
+            };
+            trySet(['pat-name', 'patient-name', 'input-patient-name'], pat.name);
+            trySet(['pat-id', 'patient-id', 'input-patient-id'], pat.id);
+            trySet(['pat-age', 'patient-age', 'input-patient-age'], pat.age);
         }
 
         async function restoreDraftRecord(draft) {
@@ -176,71 +365,105 @@
                     draft.post ? loadImageAsync(draft.post.imgDataUrl) : Promise.resolve(null)
                 ]);
 
+                if (!preImg && !postImg) {
+                    isRestoring = false;
+                    return;
+                }
+
+                const preObj = (preImg && draft.pre) ? {
+                    bgImage: preImg,
+                    measurements: sanitizeMeasurements(draft.pre.measurements || []),
+                    results: cloneSafe(draft.pre.results || {}, {}),
+                    gazeDirection: draft.pre.gazeDirection || 1,
+                    cmPerPx: draft.pre.cmPerPx || null,
+                    ostSimActive: false
+                } : null;
+
+                const postObj = (postImg && draft.post) ? {
+                    bgImage: postImg,
+                    measurements: sanitizeMeasurements(draft.post.measurements || []),
+                    results: cloneSafe(draft.post.results || {}, {}),
+                    gazeDirection: draft.post.gazeDirection || 1,
+                    cmPerPx: draft.post.cmPerPx || null,
+                    ostSimActive: false
+                } : null;
+
                 if (typeof stageData !== 'undefined' && stageData) {
-                    if (preImg && draft.pre) {
-                        stageData.pre = {
-                            ...(stageData.pre || {}),
-                            bgImage: preImg,
-                            measurements: cloneSafe(draft.pre.measurements || [], []),
-                            results: cloneSafe(draft.pre.results || {}, {}),
-                            gazeDirection: draft.pre.gazeDirection || 1,
-                            cmPerPx: draft.pre.cmPerPx || null,
-                            ostSimActive: false
-                        };
-                    }
-                    if (postImg && draft.post) {
-                        stageData.post = {
-                            ...(stageData.post || {}),
-                            bgImage: postImg,
-                            measurements: cloneSafe(draft.post.measurements || [], []),
-                            results: cloneSafe(draft.post.results || {}, {}),
-                            gazeDirection: draft.post.gazeDirection || 1,
-                            cmPerPx: draft.post.cmPerPx || null,
-                            ostSimActive: false
-                        };
-                    }
+                    if (preObj) stageData.pre = { ...(stageData.pre || {}), ...preObj };
+                    if (postObj) stageData.post = { ...(stageData.post || {}), ...postObj };
                 }
 
-                if (draft.patient) {
-                    window._spPatientCache = cloneSafe(draft.patient, { name: '', id: '', age: '' });
+                hydratePatientFields(draft.patient);
+
+                const targetStage = (draft.stage === 'post' && postObj) ? 'post' : (preObj ? 'pre' : 'post');
+                const initStage = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
+
+                // 1. Cargar primero en los globales el stage que actualmente figura como currentStage
+                // para evitar que switchStage() sobrescriba stageData[currentStage] con null
+                const curStageObj = (initStage === 'post') ? postObj : preObj;
+                if (curStageObj) {
+                    bgImage = curStageObj.bgImage;
+                    measurements = curStageObj.measurements;
+                    gazeDirection = curStageObj.gazeDirection;
+                    window.cmPerPx = curStageObj.cmPerPx;
+                    window.currentResults = curStageObj.results;
                 }
 
-                const targetStage = (draft.stage === 'post' && postImg) ? 'post' : (preImg ? 'pre' : 'post');
-                const activeData = (typeof stageData !== 'undefined' && stageData) ? stageData[targetStage] : null;
-
-                if (typeof switchStage === 'function') {
-                    // Cargar la fase activa con la lógica nativa si existe
-                    currentStage = targetStage;
-                    if (activeData && activeData.bgImage) {
-                        bgImage = activeData.bgImage;
-                        measurements = activeData.measurements || [];
-                        gazeDirection = activeData.gazeDirection || 1;
-                        window.cmPerPx = activeData.cmPerPx || null;
-                        window.currentResults = activeData.results || {};
-                    }
+                // 2. Cambiar limpiamente al stage objetivo si es distinto
+                if (typeof switchStage === 'function' && targetStage !== initStage) {
                     try { switchStage(targetStage); } catch (e) {}
-                } else if (activeData && activeData.bgImage) {
-                    currentStage = targetStage;
-                    bgImage = activeData.bgImage;
-                    measurements = activeData.measurements || [];
-                    gazeDirection = activeData.gazeDirection || 1;
-                    window.cmPerPx = activeData.cmPerPx || null;
-                    window.currentResults = activeData.results || {};
+                } else {
+                    const activeObj = (targetStage === 'post') ? postObj : preObj;
+                    if (activeObj) {
+                        currentStage = targetStage;
+                        bgImage = activeObj.bgImage;
+                        measurements = activeObj.measurements;
+                        gazeDirection = activeObj.gazeDirection;
+                        window.cmPerPx = activeObj.cmPerPx;
+                        window.currentResults = activeObj.results;
+                    }
+                    // Refrescar el estado visual de los botones Pre / Post si existe switchStage
+                    if (typeof switchStage === 'function') {
+                        const otherStage = targetStage === 'pre' ? 'post' : 'pre';
+                        // Solo actualizar UI sin borrar datos si el otro stage ya está guardado en stageData
+                        try {
+                            if (typeof updateStageUI === 'function') updateStageUI();
+                        } catch (e) {}
+                    }
                 }
 
-                if (typeof fitImageToCanvas === 'function') {
-                    try { fitImageToCanvas(); } catch (e) {}
+                // 3. Re-asegurar que stageData conserve intactas ambas fases
+                if (typeof stageData !== 'undefined' && stageData) {
+                    if (preObj) stageData.pre = { ...(stageData.pre || {}), ...preObj };
+                    if (postObj) stageData.post = { ...(stageData.post || {}), ...postObj };
                 }
-                if (typeof draw === 'function') draw();
+
+                const finalActiveObj = (targetStage === 'post') ? postObj : preObj;
+
+                // 4. Ajustar cámara, escala, centro y overlays + redibujar tras completar layout del DOM
+                if (finalActiveObj && finalActiveObj.bgImage) {
+                    resetInteractiveCameraAndCanvas(finalActiveObj.bgImage);
+                    if (typeof draw === 'function') draw();
+
+                    requestAnimationFrame(() => {
+                        resetInteractiveCameraAndCanvas(finalActiveObj.bgImage);
+                        if (typeof draw === 'function') draw();
+                        setTimeout(() => {
+                            if (typeof draw === 'function') draw();
+                        }, 120);
+                    });
+                }
+
+                lastSavedSig = computeStateSignature();
 
                 const msg = getLang() === 'es'
-                    ? '✅ Borrador recuperado automáticamente.'
-                    : '✅ Unsaved session draft restored.';
+                    ? '✅ Estudio anterior recuperado correctamente.'
+                    : '✅ Previous session restored cleanly.';
                 if (typeof updateStatus === 'function') updateStatus(msg);
             } catch (e) {
-                console.warn('Error restoring draft:', e);
+                console.warn('Error restoring draft V2:', e);
             } finally {
-                isRestoring = false;
+                setTimeout(() => { isRestoring = false; }, 350);
             }
         }
 
@@ -253,7 +476,6 @@
 
         function showRecoveryBanner(draft) {
             if (document.getElementById('sp-autosave-banner')) return;
-            // Si ya cargó una placa manualmente, no molestar
             if (typeof bgImage !== 'undefined' && bgImage) return;
 
             const isEs = getLang() === 'es';
@@ -309,19 +531,18 @@
             } catch (e) {}
         }
 
-        // Eventos silenciosos de guardado (al soltar trazo, cambiar archivo o salir a otra app)
-        document.addEventListener('mouseup', () => scheduleAutosave(2500), true);
-        document.addEventListener('touchend', () => scheduleAutosave(2500), { passive: true });
+        // Guardado inteligente: solo escribe en IndexedDB si realmente hubo cambios
+        document.addEventListener('mouseup', () => scheduleAutosave(2400), true);
+        document.addEventListener('touchend', () => scheduleAutosave(2400), { passive: true });
         document.addEventListener('change', () => scheduleAutosave(1500), true);
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {
-                saveCurrentDraftNow();
+                saveCurrentDraftNow(false);
             }
         });
-        window.addEventListener('pagehide', saveCurrentDraftNow);
+        window.addEventListener('pagehide', () => saveCurrentDraftNow(false));
 
-        // Si el usuario limpia intencionalmente el estudio, limpiar también el borrador
         if (typeof resetAllStudy === 'function') {
             const origReset = resetAllStudy;
             resetAllStudy = function() {
@@ -336,6 +557,6 @@
             setTimeout(checkAndOfferRecovery, 900);
         });
     } catch (err) {
-        console.warn('Módulo autosave_pro:', err);
+        console.warn('Módulo autosave_pro V2:', err);
     }
 })();
