@@ -1,0 +1,1469 @@
+// ============================================================================
+// MÓDULO INDEPENDIENTE V1 (rotacion_axial.js): ROTACIÓN AXIAL VERTEBRAL (2D)
+// - Método geométrico Raimondi / Perdriolle + Clasificación Nash & Moe (0–IV)
+// - Selección manual e individual por vértebra (T1–L5) con 3 clics en vista AP
+// - Señalización individual en la radiografía + gráfica estilo EOS (-40° a +40°)
+// - Límites configurables (Desde / Hasta) + Comparativa AP Pre-Op vs Post-Op
+// - Exportación directa en Imagen HD (.png) anonimizable e Impresión / PDF
+// ============================================================================
+
+(function() {
+    try {
+        const ALL_LEVELS = [
+            'T1','T2','T3','T4','T5','T6','T7','T8','T9','T10','T11','T12',
+            'L1','L2','L3','L4','L5'
+        ];
+
+        const GRADE_COLORS = {
+            0: { hex: '#34d399', bar: '#38bdf8', bg: 'rgba(16,185,129,0.18)', text: '#6ee7b7' },
+            1: { hex: '#38bdf8', bar: '#38bdf8', bg: 'rgba(56,189,248,0.18)', text: '#7dd3fc' },
+            2: { hex: '#fbbf24', bar: '#38bdf8', bg: 'rgba(245,158,11,0.20)', text: '#fde68a' },
+            3: { hex: '#fb923c', bar: '#fb923c', bg: 'rgba(249,115,22,0.22)', text: '#fdba74' },
+            4: { hex: '#fb7185', bar: '#fb7185', bg: 'rgba(244,63,94,0.22)',  text: '#fda4af' }
+        };
+
+        const state = {
+            selectedLevel: 'T12',
+            fromLevel: 'T1',
+            toLevel: 'L5',
+            onlyMeasuredInChart: false,
+            invertSign: false,
+            showGuides: true,
+            showLabels: true,
+            placing: false,
+            tempPoints: [],
+            hoverPt: null,
+            selectedId: null
+        };
+
+        let lastTapTs = 0;
+
+        if (typeof I18N !== 'undefined') {
+            Object.assign(I18N.en, {
+                mod_7d_rot: "7D. Axial Rotation (Nash-Moe / Raimondi)",
+                rot_sub: "Individual Vertebra Measurement (AP • 3 Clicks)",
+                rot_lvl_pick: "Vertebra to measure:",
+                rot_btn_start: "🌀 Measure Vertebra (3 Clicks)",
+                rot_btn_cancel: "❌ Cancel Placement",
+                rot_btn_chart: "📊 Rotation Chart & AP Pre/Post",
+                rot_lim_lbl: "Chart Limits:",
+                rot_guides: "Nash-Moe guides",
+                rot_labels: "Labels",
+                rot_invert: "⇄ Flip L/R",
+                rot_clear: "Clear All",
+                rot_none: "Select a vertebra and tap 3 points: 1) Convex edge, 2) Concave edge, 3) Convex pedicle."
+            });
+            Object.assign(I18N.es, {
+                mod_7d_rot: "7D. Rotación Axial (Nash-Moe / Raimondi)",
+                rot_sub: "Medición Individual por Vértebra (AP • 3 Clics)",
+                rot_lvl_pick: "Vértebra a medir:",
+                rot_btn_start: "🌀 Medir Vértebra (3 Clics)",
+                rot_btn_cancel: "❌ Cancelar Trazado",
+                rot_btn_chart: "📊 Gráfica y Comparativa AP (Pre/Post)",
+                rot_lim_lbl: "Límites de Gráfica:",
+                rot_guides: "Guías Nash-Moe",
+                rot_labels: "Etiquetas",
+                rot_invert: "⇄ Invertir Izq/Der",
+                rot_clear: "Limpiar",
+                rot_none: "Elige una vértebra y marca 3 puntos: 1) Borde convexo, 2) Borde cóncavo, 3) Pedículo convexo."
+            });
+        }
+
+        function isEsLang() {
+            try {
+                if (typeof currentLang === 'string') return currentLang.toLowerCase().startsWith('es');
+                if (window.__spLang) return window.__spLang === 'es';
+            } catch (e) {}
+            return false;
+        }
+
+        function tr(key, fallback) {
+            if (typeof t === 'function') {
+                const v = t(key);
+                if (v && v !== key) return v;
+            }
+            return fallback;
+        }
+
+        function esc(s) {
+            return String(s || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function isMobile() {
+            return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+                   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        }
+
+        // ====================================================================
+        // 1. MATEMÁTICA DE ROTACIÓN AXIAL (RAIMONDI / PERDRIOLLE + NASH & MOE)
+        // ====================================================================
+        function computeAxialRotation(pts, invertFlag) {
+            if (!pts || pts.length < 3) return null;
+            const pConv = pts[0];
+            const pConc = pts[1];
+            const pPed  = pts[2];
+
+            const vx = pConc.x - pConv.x;
+            const vy = pConc.y - pConv.y;
+            const W = Math.hypot(vx, vy);
+            if (W < 2) return null;
+
+            const ux = vx / W;
+            const uy = vy / W;
+            // Proyección del pedículo sobre el eje transversal del cuerpo vertebral (compensa inclinación coronal)
+            const d = (pPed.x - pConv.x) * ux + (pPed.y - pConv.y) * uy;
+            const r = Math.max(0, Math.min(0.95, d / W));
+
+            // Centro de pedículo en vértebra neutra ≈ 17% del ancho corporal desde el borde lateral
+            const rNeutral = 0.17;
+            const shift = Math.max(0, r - rNeutral);
+            const normS = Math.min(0.96, shift / 0.61);
+            const degAbs = Math.min(55, Math.max(0, (Math.asin(normS) * 180) / Math.PI));
+            const degRounded = Math.round(degAbs);
+
+            let gradeNum = 0;
+            let gradeRoman = '0';
+            if (r <= 0.205) { gradeNum = 0; gradeRoman = '0'; }
+            else if (r <= 0.30) { gradeNum = 1; gradeRoman = 'I'; }
+            else if (r <= 0.44) { gradeNum = 2; gradeRoman = 'II'; }
+            else if (r <= 0.54) { gradeNum = 3; gradeRoman = 'III'; }
+            else { gradeNum = 4; gradeRoman = 'IV'; }
+
+            // Dirección estilo EOS: convexidad a izquierda de pantalla (vx >= 0) -> barra derecha (+)
+            let sign = vx >= 0 ? 1 : -1;
+            if (invertFlag) sign = -sign;
+            const signedDeg = degRounded === 0 ? 0 : (degRounded * sign);
+
+            return {
+                widthPx: W,
+                ux, uy,
+                nx: -uy, ny: ux,
+                ratio: r,
+                degAbs: degRounded,
+                signedDeg,
+                sign,
+                gradeNum,
+                gradeRoman,
+                midX: (pConv.x + pConc.x) / 2,
+                midY: (pConv.y + pConc.y) / 2
+            };
+        }
+
+        function getRotMeasurements(measList) {
+            const list = measList || (typeof measurements !== 'undefined' ? measurements : []);
+            if (!Array.isArray(list)) return [];
+            return list
+                .filter(m => m && m.type === 'axial_rot' && Array.isArray(m.points) && m.points.length === 3)
+                .sort((a, b) => ALL_LEVELS.indexOf(a.level) - ALL_LEVELS.indexOf(b.level));
+        }
+
+        function getStageMeasurements(stageKey) {
+            const cur = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
+            if (stageKey === cur) {
+                return Array.isArray(measurements) ? measurements : [];
+            }
+            if (typeof stageData !== 'undefined' && stageData && stageData[stageKey] && Array.isArray(stageData[stageKey].measurements)) {
+                return stageData[stageKey].measurements;
+            }
+            return [];
+        }
+
+        function hasStageImage(stageKey) {
+            const cur = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
+            if (stageKey === cur) return (typeof bgImage !== 'undefined' && !!bgImage);
+            return !!(typeof stageData !== 'undefined' && stageData && stageData[stageKey] && stageData[stageKey].bgImage);
+        }
+
+        function getStageRotMap(stageKey) {
+            const rots = getRotMeasurements(getStageMeasurements(stageKey));
+            const map = {};
+            rots.forEach(m => {
+                const calc = computeAxialRotation(m.points, state.invertSign);
+                if (calc) map[m.level] = { item: m, ...calc };
+            });
+            return map;
+        }
+
+        function getSelectedRangeLevels(preMap, postMap) {
+            let iFrom = ALL_LEVELS.indexOf(state.fromLevel);
+            let iTo   = ALL_LEVELS.indexOf(state.toLevel);
+            if (iFrom < 0) iFrom = 0;
+            if (iTo < 0) iTo = ALL_LEVELS.length - 1;
+            if (iFrom > iTo) { const tmp = iFrom; iFrom = iTo; iTo = tmp; }
+
+            let slice = ALL_LEVELS.slice(iFrom, iTo + 1);
+            if (state.onlyMeasuredInChart) {
+                const filtered = slice.filter(lvl => (preMap && preMap[lvl]) || (postMap && postMap[lvl]));
+                if (filtered.length > 0) slice = filtered;
+            }
+            return slice;
+        }
+
+        // Exponer resumen global por si otro módulo necesita leerlo
+        window.getAxialRotationSummary = function(stageKey) {
+            const key = stageKey || (typeof currentStage !== 'undefined' ? currentStage : 'pre');
+            return getStageRotMap(key);
+        };
+
+        // ====================================================================
+        // 2. RENDERIZADO EN LIENZO (SEÑALIZACIÓN INDIVIDUAL DE CADA VÉRTEBRA)
+        // ====================================================================
+        function drawSingleAxialRotation(targetCtx, m, sc, isSelected, isLiveCanvas) {
+            const calc = computeAxialRotation(m.points, state.invertSign);
+            if (!calc) return;
+            const pConv = m.points[0];
+            const pConc = m.points[1];
+            const pPed  = m.points[2];
+            const pal = GRADE_COLORS[calc.gradeNum] || GRADE_COLORS[1];
+
+            targetCtx.save();
+
+            // Halo sutil si está seleccionada en edición
+            if (isLiveCanvas && isSelected) {
+                targetCtx.save();
+                targetCtx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+                targetCtx.lineWidth = 4.5 / sc;
+                targetCtx.beginPath();
+                targetCtx.moveTo(pConv.x, pConv.y);
+                targetCtx.lineTo(pConc.x, pConc.y);
+                targetCtx.stroke();
+                targetCtx.restore();
+            }
+
+            // Guías verticales perpendiculares de Nash & Moe (borde convexo, 1/3, 2/3, línea media)
+            if (state.showGuides) {
+                const tickH = Math.min(calc.widthPx * 0.36, 20 / sc);
+                const fracs = [0, 1 / 6, 2 / 6, 0.5, 1];
+                fracs.forEach((f, idx) => {
+                    const gx = pConv.x + (pConc.x - pConv.x) * f;
+                    const gy = pConv.y + (pConc.y - pConv.y) * f;
+                    const isEdgeOrMid = (idx === 0 || idx === 3 || idx === 4);
+                    targetCtx.beginPath();
+                    targetCtx.moveTo(gx - calc.nx * tickH, gy - calc.ny * tickH);
+                    targetCtx.lineTo(gx + calc.nx * tickH, gy + calc.ny * tickH);
+                    targetCtx.strokeStyle = idx === 3
+                        ? 'rgba(248, 113, 113, 0.78)'
+                        : (isEdgeOrMid ? 'rgba(226, 232, 240, 0.72)' : 'rgba(148, 163, 184, 0.42)');
+                    targetCtx.lineWidth = (isEdgeOrMid ? 1.3 : 0.9) / sc;
+                    if (idx === 1 || idx === 2) targetCtx.setLineDash([2.5 / sc, 2.5 / sc]);
+                    else targetCtx.setLineDash([]);
+                    targetCtx.stroke();
+                });
+                targetCtx.setLineDash([]);
+            }
+
+            // Línea transversal del ancho del cuerpo vertebral (pConv ↔ pConc)
+            targetCtx.beginPath();
+            targetCtx.moveTo(pConv.x, pConv.y);
+            targetCtx.lineTo(pConc.x, pConc.y);
+            targetCtx.strokeStyle = pal.hex;
+            targetCtx.lineWidth = 1.8 / sc;
+            targetCtx.stroke();
+
+            // Segmento resaltado de desplazamiento del pedículo desde el borde convexo
+            const projX = pConv.x + calc.ux * (calc.ratio * calc.widthPx);
+            const projY = pConv.y + calc.uy * (calc.ratio * calc.widthPx);
+            targetCtx.beginPath();
+            targetCtx.moveTo(pConv.x, pConv.y);
+            targetCtx.lineTo(projX, projY);
+            targetCtx.strokeStyle = '#ffffff';
+            targetCtx.lineWidth = 2.2 / sc;
+            targetCtx.stroke();
+
+            // Marcador del pedículo convexo (anillo objetivo)
+            const rPed = 4.6 / sc;
+            targetCtx.beginPath();
+            targetCtx.arc(pPed.x, pPed.y, rPed, 0, 2 * Math.PI);
+            targetCtx.fillStyle = pal.hex;
+            targetCtx.fill();
+            targetCtx.lineWidth = 1.4 / sc;
+            targetCtx.strokeStyle = '#0f172a';
+            targetCtx.stroke();
+
+            // Puntos interactivos de borde en lienzo vivo
+            if (isLiveCanvas) {
+                [pConv, pConc].forEach((pt, idx) => {
+                    targetCtx.beginPath();
+                    targetCtx.arc(pt.x, pt.y, 3.4 / sc, 0, 2 * Math.PI);
+                    targetCtx.fillStyle = idx === 0 ? '#facc15' : '#cbd5e1';
+                    targetCtx.fill();
+                    targetCtx.lineWidth = 1.1 / sc;
+                    targetCtx.strokeStyle = '#0f172a';
+                    targetCtx.stroke();
+                });
+            }
+
+            // Etiqueta individual señalando la vértebra rotada y sus grados
+            if (state.showLabels) {
+                if (!m.textPos) {
+                    const outSide = calc.ux >= 0 ? -1 : 1; // Hacia el lado convexo para no tapar el cuerpo
+                    m.textPos = {
+                        x: pConv.x + outSide * (18 / sc),
+                        y: pConv.y
+                    };
+                }
+                const signTxt = calc.signedDeg > 0 ? `+${calc.signedDeg}°` : `${calc.signedDeg}°`;
+                const arrow = calc.signedDeg > 0 ? '↻' : (calc.signedDeg < 0 ? '↺' : '•');
+                const labelTxt = `${m.level}: ${signTxt} (G-${calc.gradeRoman}) ${arrow}`;
+
+                targetCtx.font = `bold ${10.5 / sc}px sans-serif`;
+                const tw = targetCtx.measureText(labelTxt).width;
+                const padX = 5 / sc;
+                const boxH = 16 / sc;
+                const bx = m.textPos.x;
+                const by = m.textPos.y - boxH / 2;
+
+                // Línea fina conectora desde la vértebra hacia su etiqueta
+                targetCtx.beginPath();
+                targetCtx.moveTo(pConv.x, pConv.y);
+                targetCtx.lineTo(bx + (bx < pConv.x ? tw + padX * 2 : 0), m.textPos.y);
+                targetCtx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+                targetCtx.lineWidth = 0.9 / sc;
+                targetCtx.stroke();
+
+                // Píldora oscura de alto contraste
+                targetCtx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+                targetCtx.beginPath();
+                if (targetCtx.roundRect) targetCtx.roundRect(bx, by, tw + padX * 2, boxH, 4 / sc);
+                else targetCtx.rect(bx, by, tw + padX * 2, boxH);
+                targetCtx.fill();
+                targetCtx.strokeStyle = pal.hex;
+                targetCtx.lineWidth = 1.1 / sc;
+                targetCtx.stroke();
+
+                targetCtx.fillStyle = pal.text;
+                targetCtx.textAlign = 'left';
+                targetCtx.textBaseline = 'middle';
+                targetCtx.fillText(labelTxt, bx + padX, m.textPos.y);
+            }
+
+            targetCtx.restore();
+        }
+
+        function drawPlacementPreview(targetCtx, sc) {
+            if (!state.placing || !state.tempPoints.length) return;
+            const pts = state.tempPoints;
+            targetCtx.save();
+
+            // Puntos ya colocados
+            pts.forEach((p, idx) => {
+                targetCtx.beginPath();
+                targetCtx.arc(p.x, p.y, 4.5 / sc, 0, 2 * Math.PI);
+                targetCtx.fillStyle = idx === 0 ? '#facc15' : '#38bdf8';
+                targetCtx.fill();
+                targetCtx.lineWidth = 1.3 / sc;
+                targetCtx.strokeStyle = '#0f172a';
+                targetCtx.stroke();
+            });
+
+            if (pts.length === 1 && state.hoverPt) {
+                targetCtx.beginPath();
+                targetCtx.moveTo(pts[0].x, pts[0].y);
+                targetCtx.lineTo(state.hoverPt.x, state.hoverPt.y);
+                targetCtx.strokeStyle = '#38bdf8';
+                targetCtx.lineWidth = 1.6 / sc;
+                targetCtx.setLineDash([4 / sc, 3 / sc]);
+                targetCtx.stroke();
+            } else if (pts.length === 2) {
+                const p0 = pts[0], p1 = pts[1];
+                targetCtx.beginPath();
+                targetCtx.moveTo(p0.x, p0.y);
+                targetCtx.lineTo(p1.x, p1.y);
+                targetCtx.strokeStyle = '#38bdf8';
+                targetCtx.lineWidth = 2 / sc;
+                targetCtx.stroke();
+
+                // Dibujar guías Nash-Moe en vivo mientras posiciona el 3er clic (pedículo)
+                const W = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+                if (W > 4) {
+                    const ux = (p1.x - p0.x) / W, uy = (p1.y - p0.y) / W;
+                    const nx = -uy, ny = ux;
+                    const th = Math.min(W * 0.4, 22 / sc);
+                    [0, 1 / 6, 2 / 6, 0.5, 1].forEach((f, idx) => {
+                        const gx = p0.x + (p1.x - p0.x) * f;
+                        const gy = p0.y + (p1.y - p0.y) * f;
+                        targetCtx.beginPath();
+                        targetCtx.moveTo(gx - nx * th, gy - ny * th);
+                        targetCtx.lineTo(gx + nx * th, gy + ny * th);
+                        targetCtx.strokeStyle = idx === 3 ? 'rgba(248,113,113,0.85)' : 'rgba(226,232,240,0.6)';
+                        targetCtx.lineWidth = 1.2 / sc;
+                        targetCtx.stroke();
+                    });
+                }
+
+                if (state.hoverPt) {
+                    const calc = computeAxialRotation([p0, p1, state.hoverPt], state.invertSign);
+                    if (calc) {
+                        targetCtx.beginPath();
+                        targetCtx.arc(state.hoverPt.x, state.hoverPt.y, 4.5 / sc, 0, 2 * Math.PI);
+                        targetCtx.fillStyle = '#34d399';
+                        targetCtx.fill();
+
+                        const sTxt = calc.signedDeg > 0 ? `+${calc.signedDeg}°` : `${calc.signedDeg}°`;
+                        targetCtx.font = `bold ${11 / sc}px sans-serif`;
+                        targetCtx.fillStyle = '#fde047';
+                        targetCtx.shadowColor = '#000';
+                        targetCtx.shadowBlur = 4 / sc;
+                        targetCtx.fillText(`${state.selectedLevel}: ${sTxt} (G-${calc.gradeRoman})`, state.hoverPt.x + 10 / sc, state.hoverPt.y - 10 / sc);
+                    }
+                }
+            }
+
+            targetCtx.restore();
+        }
+
+        function drawAllAxialRotations(targetCtx, measList, sc) {
+            const isLive = (typeof ctx !== 'undefined' && targetCtx === ctx);
+            const rots = getRotMeasurements(measList);
+            rots.forEach(m => {
+                drawSingleAxialRotation(targetCtx, m, sc, m.id === state.selectedId, isLive);
+            });
+            if (isLive && state.placing) {
+                drawPlacementPreview(targetCtx, sc);
+            }
+        }
+
+        // ====================================================================
+        // 3. MOTOR GRÁFICO ESTILO EOS (CANVAS HD PARA MODAL Y EXPORTACIÓN)
+        // ====================================================================
+        function drawAxialVertebraIcon(g, cx, cy, r, tiltDir) {
+            // Dibuja un ícono axial esquemático de vértebra rotada (como en EOS Insight)
+            g.save();
+            g.translate(cx, cy);
+            g.rotate(tiltDir * 0.48);
+
+            // Cuerpo vertebral ovalado
+            g.beginPath();
+            g.ellipse(0, -r * 0.18, r * 0.48, r * 0.36, 0, 0, 2 * Math.PI);
+            g.fillStyle = '#e2e8f0';
+            g.fill();
+
+            // Canal medular oscuro
+            g.beginPath();
+            g.arc(0, r * 0.22, r * 0.17, 0, 2 * Math.PI);
+            g.fillStyle = '#020617';
+            g.fill();
+
+            // Apófisis transversas y espinosa
+            g.strokeStyle = '#e2e8f0';
+            g.lineWidth = Math.max(1.8, r * 0.14);
+            g.lineCap = 'round';
+            g.beginPath();
+            g.moveTo(-r * 0.65, r * 0.14);
+            g.lineTo(-r * 0.26, r * 0.18);
+            g.moveTo(r * 0.65, r * 0.14);
+            g.lineTo(r * 0.26, r * 0.18);
+            g.moveTo(0, r * 0.36);
+            g.lineTo(0, r * 0.78);
+            g.stroke();
+
+            // Flecha curva superior indicando sentido de rotación
+            g.strokeStyle = '#38bdf8';
+            g.lineWidth = Math.max(1.4, r * 0.10);
+            g.beginPath();
+            if (tiltDir < 0) {
+                g.arc(0, 0, r * 0.92, Math.PI * 1.15, Math.PI * 1.65);
+            } else {
+                g.arc(0, 0, r * 0.92, Math.PI * 1.35, Math.PI * 1.85);
+            }
+            g.stroke();
+
+            g.restore();
+        }
+
+        function drawEosRotationChartOnCanvas(g, x, y, w, h, levels, rotMap, titleStr, maxDegScale) {
+            g.save();
+            // Fondo negro/azulado limpio estilo EOS
+            g.fillStyle = '#070b14';
+            g.fillRect(x, y, w, h);
+            g.strokeStyle = '#1e293b';
+            g.lineWidth = 1.5;
+            g.strokeRect(x, y, w, h);
+
+            // Cabecera con íconos axiales y título
+            const hdrH = 54;
+            drawAxialVertebraIcon(g, x + 36, y + 28, 17, -1);
+            drawAxialVertebraIcon(g, x + w - 36, y + 28, 17, 1);
+
+            g.fillStyle = '#cbd5e1';
+            g.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+            g.textAlign = 'center';
+            g.textBaseline = 'middle';
+            g.fillText(titleStr, x + w / 2, y + 24);
+
+            g.fillStyle = '#64748b';
+            g.font = '600 10px "Segoe UI", Arial, sans-serif';
+            g.fillText(isEsLang() ? 'Estimación 2D • Raimondi / Nash-Moe' : '2D Estimate • Raimondi / Nash-Moe', x + w / 2, y + 41);
+
+            // Área de barras
+            const plotTop = y + hdrH + 8;
+            const plotBot = y + h - 38;
+            const plotH = Math.max(80, plotBot - plotTop);
+            const padSide = 36;
+            const centerX = x + w / 2;
+            const halfW = (w / 2) - padSide;
+
+            // Determinar escala simétrica (40° por defecto, 50° si hay rotaciones mayores)
+            const scaleMax = maxDegScale || 40;
+            const pxPerDeg = halfW / scaleMax;
+
+            // Líneas verticales sutiles de cuadrícula cada 10°
+            g.strokeStyle = 'rgba(51, 65, 85, 0.45)';
+            g.lineWidth = 1;
+            for (let d = -scaleMax; d <= scaleMax; d += 10) {
+                const gx = centerX + d * pxPerDeg;
+                g.beginPath();
+                g.moveTo(gx, plotTop);
+                g.lineTo(gx, plotBot);
+                g.stroke();
+            }
+
+            // Línea central 0°
+            g.strokeStyle = 'rgba(148, 163, 184, 0.75)';
+            g.lineWidth = 1.4;
+            g.beginPath();
+            g.moveTo(centerX, plotTop);
+            g.lineTo(centerX, plotBot);
+            g.stroke();
+
+            // Encontrar vértebra apical (mayor |deg|) dentro del rango
+            let apexLvl = null;
+            let apexAbs = 0;
+            levels.forEach(lvl => {
+                const r = rotMap[lvl];
+                if (r && r.degAbs > apexAbs) {
+                    apexAbs = r.degAbs;
+                    apexLvl = lvl;
+                }
+            });
+
+            // Dibujar cada nivel individual
+            const n = Math.max(1, levels.length);
+            const rowH = plotH / n;
+            const barH = Math.max(8, Math.min(18, rowH * 0.62));
+            const fontSz = Math.max(9.5, Math.min(12.5, rowH * 0.56));
+
+            levels.forEach((lvl, i) => {
+                const ry = plotTop + (i + 0.5) * rowH;
+                const rec = rotMap[lvl];
+
+                // Sombreado sutil si es vértebra apical
+                if (lvl === apexLvl && apexAbs >= 5) {
+                    g.fillStyle = 'rgba(56, 189, 248, 0.08)';
+                    g.fillRect(x + 8, ry - rowH / 2, w - 16, rowH);
+                }
+
+                if (rec) {
+                    const deg = rec.signedDeg;
+                    const clamped = Math.max(-scaleMax, Math.min(scaleMax, deg));
+                    const bw = Math.max(deg === 0 ? 3 : 4, Math.abs(clamped) * pxPerDeg);
+                    const pal = GRADE_COLORS[rec.gradeNum] || GRADE_COLORS[1];
+
+                    // Barra horizontal saliendo desde 0°
+                    const bx = deg >= 0 ? centerX : (centerX - bw);
+                    const grad = g.createLinearGradient(bx, ry, bx + bw, ry);
+                    if (rec.gradeNum >= 3) {
+                        grad.addColorStop(0, '#fb923c');
+                        grad.addColorStop(1, '#fb7185');
+                    } else if (rec.gradeNum === 2) {
+                        grad.addColorStop(0, '#38bdf8');
+                        grad.addColorStop(1, '#fbbf24');
+                    } else {
+                        grad.addColorStop(0, '#0284c7');
+                        grad.addColorStop(1, '#38bdf8');
+                    }
+
+                    g.fillStyle = grad;
+                    g.beginPath();
+                    if (g.roundRect) g.roundRect(bx, ry - barH / 2, bw, barH, 3);
+                    else g.rect(bx, ry - barH / 2, bw, barH);
+                    g.fill();
+
+                    // Nombre de la vértebra en el lado opuesto a la barra (igual que EOS!)
+                    g.font = `bold ${fontSz}px "Segoe UI", Arial, sans-serif`;
+                    g.textBaseline = 'middle';
+                    g.fillStyle = (lvl === apexLvl && apexAbs >= 5) ? '#fde047' : '#cbd5e1';
+                    if (deg >= 0) {
+                        g.textAlign = 'right';
+                        g.fillText(lvl, centerX - 7, ry);
+                        g.textAlign = 'left';
+                        g.fillStyle = pal.text;
+                        g.fillText(`${deg}° (${rec.gradeRoman})`, centerX + bw + 6, ry);
+                    } else {
+                        g.textAlign = 'left';
+                        g.fillText(lvl, centerX + 7, ry);
+                        g.textAlign = 'right';
+                        g.fillStyle = pal.text;
+                        g.fillText(`${deg}° (${rec.gradeRoman})`, centerX - bw - 6, ry);
+                    }
+                } else {
+                    // Nivel dentro de los límites aún no medido
+                    g.fillStyle = 'rgba(100, 116, 139, 0.35)';
+                    g.beginPath();
+                    g.arc(centerX, ry, 2, 0, 2 * Math.PI);
+                    g.fill();
+                    g.font = `600 ${Math.max(9, fontSz - 1)}px "Segoe UI", Arial, sans-serif`;
+                    g.fillStyle = '#475569';
+                    g.textAlign = 'right';
+                    g.textBaseline = 'middle';
+                    g.fillText(lvl, centerX - 8, ry);
+                }
+            });
+
+            // Eje inferior (-40° ... 0° ... 40°)
+            g.strokeStyle = '#64748b';
+            g.lineWidth = 1.2;
+            g.beginPath();
+            g.moveTo(centerX - halfW, plotBot + 4);
+            g.lineTo(centerX + halfW, plotBot + 4);
+            g.stroke();
+
+            g.font = '600 10px "Segoe UI", Arial, sans-serif';
+            g.fillStyle = '#94a3b8';
+            g.textAlign = 'center';
+            g.textBaseline = 'top';
+            for (let d = -scaleMax; d <= scaleMax; d += 10) {
+                const gx = centerX + d * pxPerDeg;
+                g.beginPath();
+                g.moveTo(gx, plotBot + 4);
+                g.lineTo(gx, plotBot + 9);
+                g.stroke();
+                g.fillText(`${d}°`, gx, plotBot + 12);
+            }
+
+            g.restore();
+        }
+
+        function renderStageOffscreen(stageKey) {
+            const cur = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
+            const st = (typeof stageData !== 'undefined' && stageData) ? stageData : { pre: {}, post: {} };
+            const sData = (stageKey === cur)
+                ? { bgImage, measurements, gazeDirection, cmPerPx: window.cmPerPx, ostSimActive: window.ostSimActive }
+                : st[stageKey];
+            if (!sData || !sData.bgImage) return null;
+
+            const c = document.createElement('canvas');
+            c.width = sData.bgImage.width;
+            c.height = sData.bgImage.height;
+            const oCtx = c.getContext('2d');
+            if (typeof renderStageOnContext === 'function') {
+                renderStageOnContext(oCtx, sData, 0, 0, 1);
+            } else {
+                oCtx.drawImage(sData.bgImage, 0, 0);
+            }
+            return c;
+        }
+
+        function buildExportCompositeCanvas(mode, anonymize) {
+            const isEs = isEsLang();
+            const preMap = getStageRotMap('pre');
+            const postMap = getStageRotMap('post');
+            const levels = getSelectedRangeLevels(preMap, postMap);
+
+            const hasPre = hasStageImage('pre') || Object.keys(preMap).length > 0;
+            const hasPost = hasStageImage('post') || Object.keys(postMap).length > 0;
+            const isDual = (mode === 'compare' && hasPre && hasPost);
+
+            // Escala común para que las barras Pre y Post sean 100% comparables visualmente
+            let maxAbs = 35;
+            levels.forEach(l => {
+                if (preMap[l] && preMap[l].degAbs > maxAbs) maxAbs = preMap[l].degAbs;
+                if (postMap[l] && postMap[l].degAbs > maxAbs) maxAbs = postMap[l].degAbs;
+            });
+            const scaleMax = maxAbs > 40 ? 50 : 40;
+
+            const pad = 24;
+            const gap = 20;
+            const hdrH = 66;
+            const imgH = 560;
+            const chartH = Math.max(360, Math.min(540, 110 + levels.length * 24));
+            const footH = 44;
+
+            const colW = isDual ? 540 : 620;
+            const outW = isDual ? (pad * 2 + colW * 2 + gap) : (pad * 2 + colW);
+            const outH = hdrH + imgH + 16 + chartH + footH + pad;
+
+            const out = document.createElement('canvas');
+            out.width = outW;
+            out.height = outH;
+            const g = out.getContext('2d');
+
+            g.fillStyle = '#020617';
+            g.fillRect(0, 0, outW, outH);
+
+            // Encabezado
+            g.fillStyle = '#0f172a';
+            g.fillRect(0, 0, outW, hdrH);
+            g.fillStyle = '#1e293b';
+            g.fillRect(0, hdrH - 2, outW, 2);
+
+            g.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+            g.fillStyle = '#38bdf8';
+            g.textAlign = 'left';
+            g.textBaseline = 'middle';
+            g.fillText('SpinePlan Pro • ' + (isEs ? 'Análisis de Rotación Axial (AP)' : 'Axial Rotation Analysis (AP)'), pad, 24);
+
+            const cache = window._spPatientCache || {};
+            const subRight = anonymize
+                ? (isEs ? `Caso Anonimizado • Rango ${state.fromLevel}–${state.toLevel}` : `Anonymized Case • Range ${state.fromLevel}–${state.toLevel}`)
+                : ([cache.name, cache.age, `${state.fromLevel}–${state.toLevel}`].filter(Boolean).join(' • ') || `${state.fromLevel}–${state.toLevel}`);
+
+            g.font = '600 13px "Segoe UI", Arial, sans-serif';
+            g.fillStyle = '#94a3b8';
+            g.fillText(subRight, pad, 48);
+
+            const drawColumn = (colX, stageKey, badgeTxt, badgeColor, rotMap) => {
+                const imgY = hdrH + 14;
+                // Caja de radiografía AP
+                g.fillStyle = '#000000';
+                g.fillRect(colX, imgY, colW, imgH);
+                g.strokeStyle = '#334155';
+                g.lineWidth = 1.5;
+                g.strokeRect(colX, imgY, colW, imgH);
+
+                const stCan = renderStageOffscreen(stageKey);
+                if (stCan) {
+                    const ratio = Math.min((colW - 12) / stCan.width, (imgH - 12) / stCan.height);
+                    const dw = Math.round(stCan.width * ratio);
+                    const dh = Math.round(stCan.height * ratio);
+                    const dx = colX + Math.round((colW - dw) / 2);
+                    const dy = imgY + Math.round((imgH - dh) / 2);
+                    g.drawImage(stCan, dx, dy, dw, dh);
+                } else {
+                    g.fillStyle = '#475569';
+                    g.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+                    g.textAlign = 'center';
+                    g.textBaseline = 'middle';
+                    g.fillText(isEs ? 'Sin radiografía cargada' : 'No X-Ray loaded', colX + colW / 2, imgY + imgH / 2);
+                }
+
+                // Etiqueta superior Pre-Op / Post-Op
+                g.fillStyle = 'rgba(2, 6, 23, 0.85)';
+                g.fillRect(colX + 12, imgY + 12, 130, 28);
+                g.strokeStyle = badgeColor;
+                g.lineWidth = 1.5;
+                g.strokeRect(colX + 12, imgY + 12, 130, 28);
+                g.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+                g.fillStyle = badgeColor;
+                g.textAlign = 'center';
+                g.textBaseline = 'middle';
+                g.fillText(badgeTxt, colX + 12 + 65, imgY + 26);
+
+                // Gráfica EOS debajo de la radiografía
+                const chartY = imgY + imgH + 14;
+                const cTitle = isEs ? 'ROTACIÓN AXIAL' : 'AXIAL ROTATION';
+                drawEosRotationChartOnCanvas(g, colX, chartY, colW, chartH, levels, rotMap, cTitle, scaleMax);
+            };
+
+            if (isDual) {
+                drawColumn(pad, 'pre', isEs ? 'PRE-OP' : 'PRE-OP', '#10b981', preMap);
+                drawColumn(pad + colW + gap, 'post', isEs ? 'POST-OP' : 'POST-OP', '#38bdf8', postMap);
+            } else {
+                const curKey = (typeof currentStage !== 'undefined') ? currentStage : 'pre';
+                const singleKey = (curKey === 'post' && hasPost) ? 'post' : (hasPre ? 'pre' : 'post');
+                drawColumn(pad, singleKey, singleKey === 'post' ? 'POST-OP' : 'PRE-OP', singleKey === 'post' ? '#38bdf8' : '#10b981', singleKey === 'post' ? postMap : preMap);
+            }
+
+            // Pie metodológico
+            g.font = '600 11.5px "Segoe UI", Arial, sans-serif';
+            g.fillStyle = '#64748b';
+            g.textAlign = 'center';
+            g.textBaseline = 'middle';
+            const footTxt = isEs
+                ? 'Estimación radiográfica 2D (Raimondi / Nash-Moe) • Grados positivos (+) = giro derecho / negativos (-) = giro izquierdo • SpinePlan Pro'
+                : '2D Radiographic Estimate (Raimondi / Nash-Moe) • Positive (+) = right axial bar / Negative (-) = left axial bar • SpinePlan Pro';
+            g.fillText(footTxt, outW / 2, outH - 22);
+
+            return out;
+        }
+
+        // ====================================================================
+        // 4. MODAL INTERACTIVO DE GRÁFICA ESTILO EOS + COMPARATIVA AP PRE/POST
+        // ====================================================================
+        function openAxialRotationModal() {
+            const old = document.getElementById('sp-rot-modal');
+            if (old) old.remove();
+
+            const isEs = isEsLang();
+            const preMap = getStageRotMap('pre');
+            const postMap = getStageRotMap('post');
+            const hasPre = hasStageImage('pre') || Object.keys(preMap).length > 0;
+            const hasPost = hasStageImage('post') || Object.keys(postMap).length > 0;
+
+            let viewMode = (hasPre && hasPost) ? 'compare' : 'single';
+
+            const lvlOpts = ALL_LEVELS.map(l => `<option value="${l}">${l}</option>`).join('');
+
+            const modal = document.createElement('div');
+            modal.id = 'sp-rot-modal';
+            modal.style.zIndex = '2147483645';
+            modal.className = 'fixed inset-0 bg-black/90 flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm';
+            modal.innerHTML = `
+                <div class="bg-gray-900 border-2 border-cyan-500/80 rounded-xl max-w-5xl w-full max-h-[94vh] flex flex-col text-xs text-gray-200 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+                    <div class="flex flex-wrap justify-between items-center gap-2 bg-gray-950 px-4 py-3 border-b border-gray-800 shrink-0">
+                        <div>
+                            <h3 class="text-cyan-400 font-bold text-sm">🌀 ${isEs ? 'Rotación Axial Vertebral y Comparativa AP (Pre / Post)' : 'Vertebral Axial Rotation & AP Comparison (Pre / Post)'}</h3>
+                            <p class="text-[10px] text-gray-400">${isEs ? 'Evaluación individual por vértebra (Raimondi / Nash-Moe 2D)' : 'Individual vertebra evaluation (2D Raimondi / Nash-Moe)'}</p>
+                        </div>
+                        <button type="button" id="sp-rot-close" class="text-gray-300 hover:text-white bg-gray-800 rounded px-2.5 py-1 font-bold">&times;</button>
+                    </div>
+
+                    <div class="bg-gray-950/70 px-4 py-2 border-b border-gray-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <button type="button" id="sp-rot-mode-single" class="px-2.5 py-1 rounded text-[11px] font-bold border">${isEs ? 'Vista Actual' : 'Current Stage'}</button>
+                            <button type="button" id="sp-rot-mode-compare" ${!(hasPre && hasPost) ? 'disabled' : ''} class="px-2.5 py-1 rounded text-[11px] font-bold border ${!(hasPre && hasPost) ? 'opacity-40 cursor-not-allowed' : ''}">${isEs ? 'Comparativa AP (Pre vs Post)' : 'AP Comparison (Pre vs Post)'}</button>
+                        </div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="text-[10px] text-gray-400 font-bold uppercase">${isEs ? 'Límites:' : 'Limits:'}</span>
+                            <select id="sp-rot-m-from" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-[11px] text-white font-bold">${lvlOpts}</select>
+                            <span class="text-gray-500">→</span>
+                            <select id="sp-rot-m-to" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-[11px] text-white font-bold">${lvlOpts}</select>
+                            <label class="flex items-center gap-1 text-[10.5px] text-gray-300 cursor-pointer select-none ml-1">
+                                <input type="checkbox" id="sp-rot-m-only" ${state.onlyMeasuredInChart ? 'checked' : ''} class="accent-cyan-500 w-3.5 h-3.5">
+                                <span>${isEs ? 'Solo medidas' : 'Measured only'}</span>
+                            </label>
+                            <label class="flex items-center gap-1 text-[10.5px] text-emerald-300 cursor-pointer select-none ml-1">
+                                <input type="checkbox" id="sp-rot-m-anon" checked class="accent-emerald-500 w-3.5 h-3.5">
+                                <span>${isEs ? 'Anonimizar' : 'Anonymize'}</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="p-3.5 overflow-y-auto space-y-3 flex-1">
+                        <div id="sp-rot-kpi" class="grid grid-cols-1 sm:grid-cols-3 gap-2"></div>
+
+                        <div class="bg-black border border-gray-800 rounded-xl p-2 flex justify-center">
+                            <img id="sp-rot-preview-img" src="" alt="Axial Rotation Chart" class="max-w-full max-h-[56vh] object-contain rounded">
+                        </div>
+
+                        <div class="bg-gray-950/90 border border-gray-800 rounded-xl p-3">
+                            <div class="text-[11px] font-bold text-cyan-400 uppercase mb-2">${isEs ? 'Detalle Individual por Vértebra (Dentro de los Límites Elegidos)' : 'Individual Vertebra Breakdown (Within Selected Limits)'}</div>
+                            <div id="sp-rot-table-wrap" class="overflow-x-auto"></div>
+                        </div>
+                        <div id="sp-rot-status" class="text-[11px] text-emerald-300 min-h-[16px]"></div>
+                    </div>
+
+                    <div class="bg-gray-950 px-4 py-3 border-t border-gray-800 flex flex-wrap justify-end gap-2 shrink-0">
+                        <button type="button" id="sp-rot-print" class="bg-emerald-700 hover:bg-emerald-600 text-white font-bold py-2 px-3.5 rounded-lg text-xs">🖨️ ${isEs ? 'Imprimir / PDF' : 'Print / PDF'}</button>
+                        <button type="button" id="sp-rot-dl" class="bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-2 px-4 rounded-lg text-xs">📸 ${isEs ? 'Guardar / Compartir Imagen HD (.png)' : 'Save / Share HD Image (.png)'}</button>
+                    </div>
+                </div>
+            `;
+
+            modal.addEventListener('click', () => modal.remove());
+            document.body.appendChild(modal);
+
+            document.getElementById('sp-rot-m-from').value = state.fromLevel;
+            document.getElementById('sp-rot-m-to').value   = state.toLevel;
+
+            let latestCanvas = null;
+
+            const renderModalContent = () => {
+                const bS = document.getElementById('sp-rot-mode-single');
+                const bC = document.getElementById('sp-rot-mode-compare');
+                bS.className = viewMode === 'single'
+                    ? 'px-2.5 py-1 rounded text-[11px] font-bold border bg-cyan-600 text-white border-cyan-400'
+                    : 'px-2.5 py-1 rounded text-[11px] font-semibold border bg-gray-800 text-gray-300 border-gray-700 hover:bg-gray-700';
+                bC.className = viewMode === 'compare'
+                    ? 'px-2.5 py-1 rounded text-[11px] font-bold border bg-cyan-600 text-white border-cyan-400'
+                    : 'px-2.5 py-1 rounded text-[11px] font-semibold border bg-gray-800 text-gray-300 border-gray-700 ' + (bC.disabled ? 'opacity-40 cursor-not-allowed' : 'hover:bg-gray-700');
+
+                const anon = document.getElementById('sp-rot-m-anon').checked;
+                latestCanvas = buildExportCompositeCanvas(viewMode, anon);
+                document.getElementById('sp-rot-preview-img').src = latestCanvas.toDataURL('image/jpeg', 0.90);
+
+                // KPI y tabla individual por vértebra
+                const pMap = getStageRotMap('pre');
+                const qMap = getStageRotMap('post');
+                const lvls = getSelectedRangeLevels(pMap, qMap);
+
+                // Hallar vértebra apical Pre y Post dentro de los límites elegidos
+                const findApex = (mp) => {
+                    let best = null;
+                    lvls.forEach(l => {
+                        if (mp[l] && (!best || mp[l].degAbs > best.degAbs)) best = { level: l, ...mp[l] };
+                    });
+                    return best;
+                };
+
+                const apexPre = findApex(pMap);
+                const apexPost = findApex(qMap);
+
+                let derotText = '-';
+                if (apexPre && qMap[apexPre.level]) {
+                    const postAtApex = qMap[apexPre.level];
+                    const diffAbs = apexPre.degAbs - postAtApex.degAbs;
+                    const pct = apexPre.degAbs > 0 ? Math.round((diffAbs / apexPre.degAbs) * 100) : 0;
+                    derotText = `${apexPre.level}: ${apexPre.degAbs}° → ${postAtApex.degAbs}° (${pct}%)`;
+                }
+
+                const kpiEl = document.getElementById('sp-rot-kpi');
+                kpiEl.innerHTML = `
+                    <div class="bg-gray-950 border border-gray-800 rounded-lg p-2.5">
+                        <div class="text-[10px] text-gray-400 uppercase font-bold">${isEs ? 'Ápice Pre-Op' : 'Pre-Op Apex'}</div>
+                        <div class="text-sm font-extrabold text-emerald-400 mt-0.5">${apexPre ? `${apexPre.level}: ${apexPre.signedDeg > 0 ? '+' : ''}${apexPre.signedDeg}° (G-${apexPre.gradeRoman})` : '-'}</div>
+                    </div>
+                    <div class="bg-gray-950 border border-gray-800 rounded-lg p-2.5">
+                        <div class="text-[10px] text-gray-400 uppercase font-bold">${isEs ? 'Ápice Post-Op' : 'Post-Op Apex'}</div>
+                        <div class="text-sm font-extrabold text-sky-400 mt-0.5">${apexPost ? `${apexPost.level}: ${apexPost.signedDeg > 0 ? '+' : ''}${apexPost.signedDeg}° (G-${apexPost.gradeRoman})` : '-'}</div>
+                    </div>
+                    <div class="bg-gray-950 border border-gray-800 rounded-lg p-2.5">
+                        <div class="text-[10px] text-gray-400 uppercase font-bold">${isEs ? 'Desrotación Apical' : 'Apical Derotation'}</div>
+                        <div class="text-sm font-extrabold text-amber-300 mt-0.5">${esc(derotText)}</div>
+                    </div>
+                `;
+
+                const rows = lvls.filter(l => pMap[l] || qMap[l]).map(l => {
+                    const a = pMap[l];
+                    const b = qMap[l];
+                    const fmtCell = (r) => {
+                        if (!r) return '<span class="text-gray-600">-</span>';
+                        const pal = GRADE_COLORS[r.gradeNum] || GRADE_COLORS[1];
+                        const s = r.signedDeg > 0 ? `+${r.signedDeg}°` : `${r.signedDeg}°`;
+                        return `<span style="color:${pal.text};font-weight:700">${s}</span> <span class="text-[10px] px-1.5 py-0.5 rounded" style="background:${pal.bg};color:${pal.text}">G-${r.gradeRoman}</span>`;
+                    };
+                    let deltaHtml = '<span class="text-gray-600">-</span>';
+                    if (a && b) {
+                        const imp = a.degAbs - b.degAbs;
+                        const pct = a.degAbs > 0 ? Math.round((imp / a.degAbs) * 100) : 0;
+                        const clr = imp >= 0 ? 'text-emerald-400' : 'text-rose-400';
+                        deltaHtml = `<span class="${clr} font-bold">${imp >= 0 ? '-' : '+'}${Math.abs(imp)}° (${pct}%)</span>`;
+                    }
+                    const isApexRow = (apexPre && apexPre.level === l && apexPre.degAbs >= 5);
+                    return `<tr class="border-b border-gray-800/80 ${isApexRow ? 'bg-cyan-950/35' : ''}">
+                        <td class="py-1.5 px-2 font-bold ${isApexRow ? 'text-amber-300' : 'text-white'}">${l}${isApexRow ? ' ★' : ''}</td>
+                        <td class="py-1.5 px-2">${fmtCell(a)}</td>
+                        <td class="py-1.5 px-2">${fmtCell(b)}</td>
+                        <td class="py-1.5 px-2">${deltaHtml}</td>
+                    </tr>`;
+                });
+
+                const tblWrap = document.getElementById('sp-rot-table-wrap');
+                if (!rows.length) {
+                    tblWrap.innerHTML = `<div class="text-gray-500 italic py-2">${isEs ? 'Aún no hay vértebras medidas dentro de este rango.' : 'No vertebrae measured within this range yet.'}</div>`;
+                } else {
+                    tblWrap.innerHTML = `
+                        <table class="w-full text-left border-collapse text-[11px]">
+                            <thead>
+                                <tr class="bg-gray-900 text-gray-400 uppercase text-[10px] border-b border-gray-700">
+                                    <th class="py-1.5 px-2">${isEs ? 'Vértebra' : 'Level'}</th>
+                                    <th class="py-1.5 px-2">Pre-Op (° • N-M)</th>
+                                    <th class="py-1.5 px-2">Post-Op (° • N-M)</th>
+                                    <th class="py-1.5 px-2">${isEs ? 'Desrotación' : 'Derotation'}</th>
+                                </tr>
+                            </thead>
+                            <tbody>${rows.join('')}</tbody>
+                        </table>
+                    `;
+                }
+            };
+
+            document.getElementById('sp-rot-close').onclick = () => modal.remove();
+            document.getElementById('sp-rot-mode-single').onclick = () => { viewMode = 'single'; renderModalContent(); };
+            document.getElementById('sp-rot-mode-compare').onclick = () => {
+                if (hasPre && hasPost) { viewMode = 'compare'; renderModalContent(); }
+            };
+            document.getElementById('sp-rot-m-from').onchange = function() {
+                state.fromLevel = this.value;
+                const sF = document.getElementById('rot-from-sel'); if (sF) sF.value = state.fromLevel;
+                renderModalContent();
+            };
+            document.getElementById('sp-rot-m-to').onchange = function() {
+                state.toLevel = this.value;
+                const sT = document.getElementById('rot-to-sel'); if (sT) sT.value = state.toLevel;
+                renderModalContent();
+            };
+            document.getElementById('sp-rot-m-only').onchange = function() {
+                state.onlyMeasuredInChart = !!this.checked;
+                renderModalContent();
+            };
+            document.getElementById('sp-rot-m-anon').onchange = renderModalContent;
+
+            document.getElementById('sp-rot-dl').onclick = () => {
+                if (!latestCanvas) return;
+                const anon = document.getElementById('sp-rot-m-anon').checked;
+                const fname = `SpinePlan_AxialRotation_${anon ? 'Clean' : 'Case'}_${state.fromLevel}-${state.toLevel}.png`;
+                latestCanvas.toBlob(async (blob) => {
+                    if (!blob) return;
+                    if (isMobile() && navigator.share) {
+                        try {
+                            const file = new File([blob], fname, { type: 'image/png' });
+                            if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+                                await navigator.share({ title: fname, files: [file] });
+                                document.getElementById('sp-rot-status').innerText = isEs ? '✅ Imagen HD compartida/guardada.' : '✅ HD image shared/saved.';
+                                return;
+                            }
+                        } catch (e) {
+                            if (e && e.name === 'AbortError') return;
+                        }
+                    }
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = fname;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 10000);
+                    document.getElementById('sp-rot-status').innerText = isEs ? '✅ Imagen HD descargada.' : '✅ HD image downloaded.';
+                }, 'image/png');
+            };
+
+            document.getElementById('sp-rot-print').onclick = () => {
+                if (!latestCanvas) return;
+                const imgData = latestCanvas.toDataURL('image/jpeg', 0.94);
+                const tblHtml = document.getElementById('sp-rot-table-wrap').innerHTML;
+                const w = window.open('', '_blank');
+                if (!w) { alert(isEs ? 'Permite ventanas emergentes para imprimir.' : 'Allow pop-ups to print.'); return; }
+                w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>SpinePlan Axial Rotation</title>
+                <style>
+                    @page { size: letter portrait; margin: 10mm; }
+                    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                    body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; background: #fff; color: #0f172a; }
+                    .no-print { text-align: center; padding: 10px; background: #0f172a; margin-bottom: 10px; }
+                    .btn { background: #0284c7; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+                    img { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 8px; background: #020617; }
+                    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 11px; }
+                    th, td { border: 1px solid #cbd5e1; padding: 5px 8px; text-align: left; }
+                    th { background: #0f172a; color: #fff; }
+                    @media print { .no-print { display: none !important; } }
+                </style></head><body>
+                <div class="no-print"><button class="btn" onclick="window.print()">🖨️ ${isEs ? 'Imprimir / Guardar PDF' : 'Print / Save PDF'}</button></div>
+                <img src="${imgData}">
+                <div style="margin-top:10px">${tblHtml}</div>
+                </body></html>`);
+                w.document.close();
+            };
+
+            renderModalContent();
+        }
+
+        // ====================================================================
+        // 5. TARJETA LATERAL 7D (SELECCIÓN MANUAL INDIVIDUAL DE VÉRTEBRAS)
+        // ====================================================================
+        function refreshRotationCardUI() {
+            const rots = getRotMeasurements();
+            const measuredSet = new Set(rots.map(r => r.level));
+
+            const lvlSel = document.getElementById('rot-lvl-sel');
+            if (lvlSel) {
+                Array.from(lvlSel.options).forEach(opt => {
+                    const lv = opt.value;
+                    opt.text = measuredSet.has(lv) ? `${lv} ✓` : lv;
+                });
+                lvlSel.value = state.selectedLevel;
+            }
+
+            const btnStart = document.getElementById('btn-rot-start');
+            if (btnStart) {
+                if (state.placing) {
+                    btnStart.innerText = tr('rot_btn_cancel', '❌ Cancel');
+                    btnStart.className = 'w-full border border-rose-500 bg-rose-700/80 hover:bg-rose-600 rounded px-2 py-2 text-xs text-white font-bold';
+                } else {
+                    btnStart.innerText = `${tr('rot_btn_start', '🌀 Measure')} (${state.selectedLevel})`;
+                    btnStart.className = 'tool-btn w-full border border-cyan-500/80 bg-cyan-950/40 rounded px-2 py-2 text-xs text-cyan-200 hover:bg-cyan-800/60 font-bold';
+                }
+            }
+
+            const sF = document.getElementById('rot-from-sel');
+            const sT = document.getElementById('rot-to-sel');
+            if (sF) sF.value = state.fromLevel;
+            if (sT) sT.value = state.toLevel;
+
+            const listEl = document.getElementById('rot-measured-list');
+            if (listEl) {
+                if (!rots.length) {
+                    listEl.innerHTML = `<div class="text-[10px] text-gray-500 italic">${esc(tr('rot_none', 'Select a vertebra and mark 3 points.'))}</div>`;
+                } else {
+                    listEl.innerHTML = rots.map(m => {
+                        const calc = computeAxialRotation(m.points, state.invertSign);
+                        if (!calc) return '';
+                        const pal = GRADE_COLORS[calc.gradeNum] || GRADE_COLORS[1];
+                        const signTxt = calc.signedDeg > 0 ? `+${calc.signedDeg}°` : `${calc.signedDeg}°`;
+                        const isSel = m.id === state.selectedId;
+                        return `
+                            <div data-rot-row="${m.id}" class="flex items-center justify-between gap-1 px-2 py-1 rounded border ${isSel ? 'border-amber-400 bg-gray-800' : 'border-gray-800 bg-gray-900/70'} cursor-pointer">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="font-bold text-white text-[11px] w-7">${m.level}</span>
+                                    <span class="font-extrabold text-[11px]" style="color:${pal.text}">${signTxt}</span>
+                                    <span class="text-[9.5px] px-1.5 py-0.2 rounded font-bold" style="background:${pal.bg};color:${pal.text}">G-${calc.gradeRoman}</span>
+                                </div>
+                                <button type="button" data-rot-del="${m.id}" class="text-gray-400 hover:text-rose-400 font-bold px-1 text-xs" title="Delete">&times;</button>
+                            </div>
+                        `;
+                    }).join('');
+
+                    listEl.querySelectorAll('[data-rot-row]').forEach(row => {
+                        row.onclick = () => {
+                            const id = Number(row.getAttribute('data-rot-row'));
+                            const item = rots.find(x => x.id === id);
+                            if (item) {
+                                state.selectedId = item.id;
+                                state.selectedLevel = item.level;
+                                refreshRotationCardUI();
+                                if (typeof draw === 'function') draw();
+                            }
+                        };
+                    });
+
+                    listEl.querySelectorAll('[data-rot-del]').forEach(btn => {
+                        btn.onclick = (e) => {
+                            e.stopPropagation();
+                            const id = Number(btn.getAttribute('data-rot-del'));
+                            measurements = measurements.filter(x => x.id !== id);
+                            if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
+                            if (state.selectedId === id) state.selectedId = null;
+                            refreshRotationCardUI();
+                            if (typeof draw === 'function') draw();
+                        };
+                    });
+                }
+            }
+        }
+
+        function startOrCancelRotationPlacement() {
+            if (state.placing) {
+                state.placing = false;
+                state.tempPoints = [];
+                state.hoverPt = null;
+                if (typeof deactivateTool === 'function') deactivateTool();
+                refreshRotationCardUI();
+                if (typeof draw === 'function') draw();
+                return;
+            }
+            if (typeof bgImage === 'undefined' || !bgImage) {
+                if (typeof updateStatus === 'function') {
+                    updateStatus(isEsLang() ? '⚠️ Carga una radiografía AP primero.' : '⚠️ Load an AP X-Ray first.', true);
+                }
+                return;
+            }
+
+            state.placing = true;
+            state.tempPoints = [];
+            state.hoverPt = null;
+            if (typeof activateTool === 'function') {
+                activateTool('axial_rot', `Rot ${state.selectedLevel}`, state.selectedLevel);
+            }
+            refreshRotationCardUI();
+            if (typeof updateStatus === 'function') {
+                updateStatus(isEsLang()
+                    ? `🌀 ${state.selectedLevel} — Paso 1/3: Toca el BORDE LATERAL CONVEXO del cuerpo vertebral.`
+                    : `🌀 ${state.selectedLevel} — Step 1/3: Tap the CONVEX lateral border of the vertebral body.`);
+            }
+        }
+
+        function handleRotationClickPoint(logX, logY) {
+            const now = Date.now();
+            if (now - lastTapTs < 200) return;
+            lastTapTs = now;
+
+            state.tempPoints.push({ x: logX, y: logY });
+            const n = state.tempPoints.length;
+
+            if (n === 1) {
+                if (typeof updateStatus === 'function') {
+                    updateStatus(isEsLang()
+                        ? `🌀 ${state.selectedLevel} — Paso 2/3: Toca el BORDE LATERAL CÓNCAVO opuesto de ${state.selectedLevel}.`
+                        : `🌀 ${state.selectedLevel} — Step 2/3: Tap the opposite CONCAVE lateral border of ${state.selectedLevel}.`);
+                }
+                if (typeof draw === 'function') draw();
+            } else if (n === 2) {
+                if (typeof updateStatus === 'function') {
+                    updateStatus(isEsLang()
+                        ? `🌀 ${state.selectedLevel} — Paso 3/3: Toca el CENTRO DEL PEDÍCULO CONVEXO de ${state.selectedLevel}.`
+                        : `🌀 ${state.selectedLevel} — Step 3/3: Tap the CENTER OF THE CONVEX PEDICLE of ${state.selectedLevel}.`);
+                }
+                if (typeof draw === 'function') draw();
+            } else if (n === 3) {
+                const pts = state.tempPoints.map(p => ({ x: p.x, y: p.y }));
+                const calc = computeAxialRotation(pts, state.invertSign);
+                if (!calc) {
+                    state.tempPoints = [];
+                    return;
+                }
+
+                // Reemplazar si ya existía esa misma vértebra en la fase actual (evita duplicados)
+                measurements = measurements.filter(m => !(m.type === 'axial_rot' && m.level === state.selectedLevel));
+
+                const sc = (typeof baseScale !== 'undefined' && typeof zoomScale !== 'undefined') ? (baseScale * zoomScale) : 1;
+                const outSide = calc.ux >= 0 ? -1 : 1;
+                const newItem = {
+                    id: Date.now() + Math.floor(Math.random() * 1000),
+                    type: 'axial_rot',
+                    level: state.selectedLevel,
+                    points: pts,
+                    textPos: {
+                        x: pts[0].x + outSide * (outSide < 0 ? 125 / sc : 16 / sc),
+                        y: pts[0].y
+                    }
+                };
+                measurements.push(newItem);
+                if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
+
+                state.selectedId = newItem.id;
+                state.placing = false;
+                state.tempPoints = [];
+                state.hoverPt = null;
+                if (typeof deactivateTool === 'function') deactivateTool();
+
+                // Auto-ajustar límites sugeridos si el usuario no los cambió o si están fuera de rango
+                const rots = getRotMeasurements();
+                if (rots.length === 1) {
+                    state.fromLevel = newItem.level;
+                    state.toLevel = newItem.level;
+                } else if (rots.length > 1) {
+                    const idxNew = ALL_LEVELS.indexOf(newItem.level);
+                    const idxFrom = ALL_LEVELS.indexOf(state.fromLevel);
+                    const idxTo = ALL_LEVELS.indexOf(state.toLevel);
+                    if (idxNew < idxFrom) state.fromLevel = newItem.level;
+                    if (idxNew > idxTo) state.toLevel = newItem.level;
+                }
+
+                refreshRotationCardUI();
+                if (typeof draw === 'function') draw();
+
+                const sTxt = calc.signedDeg > 0 ? `+${calc.signedDeg}°` : `${calc.signedDeg}°`;
+                if (typeof updateStatus === 'function') {
+                    updateStatus(isEsLang()
+                        ? `✅ ${newItem.level}: ${sTxt} (Nash-Moe Grado ${calc.gradeRoman}). Elige manualmente la siguiente vértebra cuando desees.`
+                        : `✅ ${newItem.level}: ${sTxt} (Nash-Moe Grade ${calc.gradeRoman}). Manually pick the next vertebra whenever ready.`);
+                }
+            }
+        }
+
+        function injectRotationCard() {
+            const old = document.getElementById('sp-rot-card');
+            if (old) old.remove();
+            const rsHeader = document.querySelector('[data-i18n="mod_7"]');
+            if (!rsHeader || !rsHeader.parentElement || !rsHeader.parentElement.parentNode) return;
+
+            const lvlOpts = ALL_LEVELS.map(l => `<option value="${l}">${l}</option>`).join('');
+
+            const card = document.createElement('div');
+            card.id = 'sp-rot-card';
+            card.className = 'border border-cyan-700/80 rounded-lg overflow-hidden';
+            card.innerHTML = `
+                <div class="bg-cyan-900/35 px-3 py-2 text-sm font-semibold text-cyan-300" data-i18n="mod_7d_rot">7D. Axial Rotation (Nash-Moe / Raimondi)</div>
+                <div class="p-3 bg-gray-900/50 space-y-2">
+                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="rot_sub">Individual Vertebra Measurement (AP • 3 Clicks)</span>
+
+                    <div class="flex items-center justify-between gap-2 bg-gray-950/80 border border-gray-800 rounded-lg px-2.5 py-1.5">
+                        <span class="text-[11px] text-gray-300 font-semibold" data-i18n="rot_lvl_pick">Vertebra to measure:</span>
+                        <select id="rot-lvl-sel" class="bg-gray-900 border border-cyan-600/70 rounded px-2.5 py-1 text-xs text-cyan-200 font-extrabold outline-none">${lvlOpts}</select>
+                    </div>
+
+                    <button type="button" id="btn-rot-start" class="tool-btn w-full border border-cyan-500/80 bg-cyan-950/40 rounded px-2 py-2 text-xs text-cyan-200 hover:bg-cyan-800/60 font-bold" data-i18n="rot_btn_start">🌀 Measure Vertebra (3 Clicks)</button>
+
+                    <button type="button" id="btn-rot-chart" class="w-full border border-sky-500 bg-sky-600/25 hover:bg-sky-600 text-sky-200 hover:text-white rounded px-2 py-2 text-xs font-bold transition-colors shadow-lg" data-i18n="rot_btn_chart">📊 Rotation Chart & AP Pre/Post</button>
+
+                    <div class="bg-gray-950/80 border border-gray-800 rounded-lg p-2 space-y-1.5">
+                        <div class="flex items-center justify-between gap-1">
+                            <span class="text-[10px] text-gray-400 font-bold uppercase" data-i18n="rot_lim_lbl">Chart Limits:</span>
+                            <div class="flex items-center gap-1">
+                                <select id="rot-from-sel" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-[10.5px] text-white font-bold">${lvlOpts}</select>
+                                <span class="text-gray-500 text-[10px]">→</span>
+                                <select id="rot-to-sel" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-[10.5px] text-white font-bold">${lvlOpts}</select>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-2 text-[10px] text-gray-300 pt-0.5">
+                            <label class="flex items-center gap-1 cursor-pointer select-none">
+                                <input type="checkbox" id="rot-chk-guides" checked class="accent-cyan-500 w-3.5 h-3.5">
+                                <span data-i18n="rot_guides">Nash-Moe guides</span>
+                            </label>
+                            <label class="flex items-center gap-1 cursor-pointer select-none">
+                                <input type="checkbox" id="rot-chk-labels" checked class="accent-cyan-500 w-3.5 h-3.5">
+                                <span data-i18n="rot_labels">Labels</span>
+                            </label>
+                        </div>
+
+                        <div class="flex items-center justify-between gap-1.5 pt-0.5">
+                            <button type="button" id="rot-btn-invert" data-i18n="rot_invert" class="flex-1 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 rounded px-2 py-1 text-[10px] font-bold">⇄ Flip L/R</button>
+                            <button type="button" id="rot-btn-clear" data-i18n="rot_clear" class="bg-red-900/60 hover:bg-red-700 text-red-200 border border-red-800 rounded px-2 py-1 text-[10px] font-bold">Clear All</button>
+                        </div>
+                    </div>
+
+                    <div id="rot-measured-list" class="space-y-1 max-h-40 overflow-y-auto pr-0.5"></div>
+                </div>
+            `;
+
+            rsHeader.parentElement.parentNode.insertBefore(card, rsHeader.parentElement);
+
+            document.getElementById('rot-lvl-sel').onchange = function() {
+                state.selectedLevel = this.value;
+                refreshRotationCardUI();
+            };
+            document.getElementById('btn-rot-start').onclick = startOrCancelRotationPlacement;
+            document.getElementById('btn-rot-chart').onclick = openAxialRotationModal;
+            document.getElementById('rot-from-sel').onchange = function() { state.fromLevel = this.value; };
+            document.getElementById('rot-to-sel').onchange = function() { state.toLevel = this.value; };
+            document.getElementById('rot-chk-guides').onchange = function() {
+                state.showGuides = !!this.checked;
+                if (typeof draw === 'function') draw();
+            };
+            document.getElementById('rot-chk-labels').onchange = function() {
+                state.showLabels = !!this.checked;
+                if (typeof draw === 'function') draw();
+            };
+            document.getElementById('rot-btn-invert').onclick = () => {
+                state.invertSign = !state.invertSign;
+                refreshRotationCardUI();
+                if (typeof draw === 'function') draw();
+            };
+            document.getElementById('rot-btn-clear').onclick = () => {
+                measurements = measurements.filter(m => m.type !== 'axial_rot');
+                if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
+                state.selectedId = null;
+                refreshRotationCardUI();
+                if (typeof draw === 'function') draw();
+            };
+
+            refreshRotationCardUI();
+        }
+
+        // ====================================================================
+        // 6. ENGANCHES CON DRAW, EXPORT, HIT-TEST Y EVENTOS MOUSE / TÁCTIL
+        // ====================================================================
+        if (typeof draw === 'function') {
+            const prevDraw = draw;
+            draw = function() {
+                prevDraw.apply(this, arguments);
+                if (typeof bgImage !== 'undefined' && bgImage) {
+                    const sc = baseScale * zoomScale;
+                    ctx.save(); ctx.translate(panX, panY); ctx.scale(sc, sc);
+                    drawAllAxialRotations(ctx, measurements, sc);
+                    ctx.restore();
+                }
+                refreshRotationCardUI();
+            };
+        }
+
+        if (typeof renderStageOnContext === 'function') {
+            const prevRender = renderStageOnContext;
+            renderStageOnContext = function(cCtx, sData, panXVal, panYVal, sc) {
+                const res = prevRender.apply(this, arguments);
+                if (sData && sData.bgImage && sData.measurements) {
+                    cCtx.save(); cCtx.translate(panXVal, panYVal); cCtx.scale(sc, sc);
+                    drawAllAxialRotations(cCtx, sData.measurements, sc);
+                    cCtx.restore();
+                }
+                return res;
+            };
+        }
+
+        if (typeof checkHit === 'function') {
+            const prevHit = checkHit;
+            checkHit = function(x, y) {
+                const sc = baseScale * zoomScale;
+                const r = 14 / sc;
+                const rots = getRotMeasurements();
+                for (let i = rots.length - 1; i >= 0; i--) {
+                    const m = rots[i];
+                    if (state.showLabels && m.textPos) {
+                        if (x >= m.textPos.x - 6 / sc && x <= m.textPos.x + 135 / sc && y >= m.textPos.y - 12 / sc && y <= m.textPos.y + 12 / sc) {
+                            state.selectedId = m.id;
+                            return { type: 'text', item: m };
+                        }
+                    }
+                    for (let j = 0; j < m.points.length; j++) {
+                        if (Math.hypot(x - m.points[j].x, y - m.points[j].y) < r) {
+                            state.selectedId = m.id;
+                            return { type: 'point', item: m, index: j };
+                        }
+                    }
+                }
+                return prevHit.apply(this, arguments);
+            };
+        }
+
+        if (typeof canvas !== 'undefined' && canvas) {
+            let rotClickStart = null;
+
+            canvas.addEventListener('mousedown', function(e) {
+                if (e.button !== 0 || !bgImage) return;
+                if (state.placing && activeTool === 'axial_rot') {
+                    const pos = getLogicalPos(e);
+                    rotClickStart = { x: e.clientX, y: e.clientY, logX: pos.x, logY: pos.y };
+                }
+            }, true);
+
+            canvas.addEventListener('mousemove', function(e) {
+                if (!bgImage || !state.placing || activeTool !== 'axial_rot') return;
+                state.hoverPt = getLogicalPos(e);
+                draw();
+            }, true);
+
+            canvas.addEventListener('mouseup', function(e) {
+                if (!rotClickStart) return;
+                const start = rotClickStart;
+                rotClickStart = null;
+                if (state.placing && activeTool === 'axial_rot' && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 12) {
+                    handleRotationClickPoint(start.logX, start.logY);
+                }
+            }, true);
+
+            canvas.addEventListener('touchstart', function(e) {
+                if (!bgImage || e.touches.length !== 1) return;
+                if (state.placing && activeTool === 'axial_rot') {
+                    const t0 = e.touches[0];
+                    const pos = getLogicalPos(t0);
+                    rotClickStart = { x: t0.clientX, y: t0.clientY, logX: pos.x, logY: pos.y };
+                }
+            }, { passive: true });
+
+            canvas.addEventListener('touchend', function(e) {
+                if (!rotClickStart) return;
+                const start = rotClickStart;
+                rotClickStart = null;
+                const t0 = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : null;
+                if (t0 && state.placing && activeTool === 'axial_rot' && Math.hypot(t0.clientX - start.x, t0.clientY - start.y) < 14) {
+                    handleRotationClickPoint(start.logX, start.logY);
+                }
+            }, { passive: true });
+        }
+
+        if (typeof deactivateTool === 'function') {
+            const prevDeact = deactivateTool;
+            deactivateTool = function() {
+                state.placing = false;
+                state.tempPoints = [];
+                state.hoverPt = null;
+                const r = prevDeact.apply(this, arguments);
+                refreshRotationCardUI();
+                return r;
+            };
+        }
+
+        if (typeof switchStage === 'function') {
+            const prevSwitch = switchStage;
+            switchStage = function() {
+                state.placing = false;
+                state.tempPoints = [];
+                state.selectedId = null;
+                const r = prevSwitch.apply(this, arguments);
+                refreshRotationCardUI();
+                return r;
+            };
+        }
+
+        if (typeof setLanguage === 'function') {
+            const prevLang = setLanguage;
+            setLanguage = function(lang) {
+                const r = prevLang.apply(this, arguments);
+                refreshRotationCardUI();
+                return r;
+            };
+        }
+
+        injectRotationCard();
+        if (typeof setLanguage === 'function' && typeof currentLang === 'string') {
+            setLanguage(currentLang);
+        }
+    } catch (err) {
+        console.warn('Módulo rotacion_axial:', err);
+    }
+})();
