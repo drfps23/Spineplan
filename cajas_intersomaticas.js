@@ -1,12 +1,12 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V3 (cajas_intersomaticas.js): CAJAS INTERSOMÁTICAS PRO
-// - Escala anatómica compacta realista + ajuste visual fino (0.50x–1.50x)
-// - Abordajes: ALIF, TLIF / PLIF, XLIF / OLIF y ACDF (Vista Lateral y AP)
-// - Materiales: Titanio Poroso 3D y PEEK con pines radiopacos de tantalio
-// - NUEVO V3: Botón "Aplicar Corrección" sincronizado con las mediciones reales:
-//   * Mueve y angula líneas/puntos medidos junto con la radiografía (sin corte brusco)
-//   * Recalcula en vivo L1-S1, L4-S1, L1-PA, T4-PA, Mismatch, GT, SVA y C2-C7
-//   * Al quitar "Aplicar", restaura al 100% los trazos y valores originales
+// MÓDULO INDEPENDIENTE V4 (cajas_intersomaticas.js): CAJAS INTERSOMÁTICAS PRO
+// - NUEVO V4: Panel flotante EN VIVO sobre la radiografía (PC, tablet y celular)
+//   con cierre automático del menú lateral en móvil/tablet para ver el cambio en vivo
+// - NUEVO V4: Corrección segmentaria y recálculo lumbar 100% blindados en tablet/iPad:
+//   * Compatible con WebKit/Safari (clamping seguro de coordenadas en drawImage)
+//   * Protege mediciones contra restauración de _basePoints por osteotomia.js
+//   * Zona lumbar inteligente que asegura recálculo real de L4-S1 y L1-S1 en cualquier Rx
+//   * Arrastre y rotación táctil fluidos (sin que la tablet haga scroll o paneo al mover)
 // ============================================================================
 
 (function() {
@@ -14,25 +14,25 @@
         const APPROACH_PRESETS = {
             TLIF: {
                 latLenMm: 24, apWidthMm: 20, heightMm: 9, angleDeg: 8,
-                gainFactor: 0.60, region: 'lumbar',
+                gainFactor: 0.65, region: 'lumbar',
                 angles: [0, 4, 8, 12],
                 defLevel: 'L4-L5'
             },
             ALIF: {
                 latLenMm: 30, apWidthMm: 34, heightMm: 12, angleDeg: 15,
-                gainFactor: 0.80, region: 'lumbar',
+                gainFactor: 0.85, region: 'lumbar',
                 angles: [8, 12, 15, 20],
                 defLevel: 'L5-S1'
             },
             XLIF: {
                 latLenMm: 20, apWidthMm: 42, heightMm: 10, angleDeg: 10,
-                gainFactor: 0.70, region: 'lumbar',
+                gainFactor: 0.75, region: 'lumbar',
                 angles: [6, 10, 12, 15],
                 defLevel: 'L3-L4'
             },
             ACDF: {
                 latLenMm: 13, apWidthMm: 15, heightMm: 6, angleDeg: 7,
-                gainFactor: 0.72, region: 'cervical',
+                gainFactor: 0.75, region: 'cervical',
                 angles: [0, 4, 7, 10],
                 defLevel: 'C5-C6'
             }
@@ -49,18 +49,20 @@
             depthMm: 30,
             angleDeg: 15,
             rotDeg: 0,
-            scaleMul: 1.0,          // Multiplicador visual fino (0.50x a 1.50x)
-            dir: 1,                 // 1 = anterior derecha, -1 = anterior izquierda (en lateral)
+            scaleMul: 1.0,
+            dir: 1,                 // 1 = anterior derecha, -1 = anterior izquierda (lateral)
             showLabels: true,
             simPct: 0,              // 0–100% corrección segmentaria aplicada
             placing: false,
+            floatOpen: false,
+            floatCollapsed: false,
             selectedId: null
         };
 
         window.cageSimActive = false;
         window._preCageBaseResults = null;
 
-        let cageDragOffset = { dx: 0, dy: 0 };
+        let cageDragState = null;   // { type: 'cageMove'|'cageRot', item, offsetDx, offsetDy }
         let lastPlaceTs = 0;
         let cachedField = null;
         let exportActiveStageImg = null;
@@ -73,6 +75,7 @@
                 cage_btn_lat: "🧱 Place Cage (Lateral)",
                 cage_btn_ap: "🧱 Place Cage (AP)",
                 cage_btn_stop: "✅ Stop Placing",
+                cage_btn_panel: "📐 Live Correction Panel (On Screen)",
                 cage_mat_ti: "3D Titanium",
                 cage_mat_peek: "PEEK (Markers)",
                 cage_lvl_lbl: "Disc Level:",
@@ -96,6 +99,7 @@
                 cage_btn_lat: "🧱 Colocar Caja (Lateral)",
                 cage_btn_ap: "🧱 Colocar Caja (AP)",
                 cage_btn_stop: "✅ Terminar Colocación",
+                cage_btn_panel: "📐 Panel en Vivo (Corrección en Pantalla)",
                 cage_mat_ti: "Titanio 3D",
                 cage_mat_peek: "PEEK (Pines Rx)",
                 cage_lvl_lbl: "Nivel Discal:",
@@ -131,6 +135,52 @@
             return fallback;
         }
 
+        function isTouchLike() {
+            return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+        }
+
+        // Cierra el cajón lateral solo si está superpuesto sobre la radiografía (móvil/tablet)
+        function closeOverlaySidebarIfOpen() {
+            try {
+                if (window.innerWidth >= 1100) return;
+                const sidebar = document.querySelector('aside, #sidebar, #left-sidebar, #tools-sidebar, #tool-panel');
+                if (!sidebar) return;
+                const st = window.getComputedStyle(sidebar);
+                const r = sidebar.getBoundingClientRect();
+                const isOverlapping = (st.position === 'fixed' || st.position === 'absolute') &&
+                                      st.display !== 'none' &&
+                                      st.visibility !== 'hidden' &&
+                                      r.width > 120 && r.right > 60 && r.left >= -20;
+                if (!isOverlapping) return;
+
+                if (typeof window.closeSidebar === 'function') {
+                    window.closeSidebar();
+                    return;
+                }
+                const backdrop = document.querySelector('#sidebar-backdrop, #mobile-backdrop, .sidebar-backdrop, [id*="backdrop"]');
+                if (backdrop && window.getComputedStyle(backdrop).display !== 'none') {
+                    backdrop.click();
+                    return;
+                }
+                const menuBtn = document.querySelector('#mobile-menu-btn, #btn-menu, #toggle-sidebar, header button[onclick*="sidebar" i], header button[onclick*="menu" i]');
+                if (menuBtn) {
+                    menuBtn.click();
+                    return;
+                }
+                const headerBtns = Array.from(document.querySelectorAll('header button'));
+                const hamburger = headerBtns.find(b => /[☰≡]/.test((b.textContent || '').trim()));
+                if (hamburger) {
+                    hamburger.click();
+                    return;
+                }
+                if (typeof window.toggleSidebar === 'function') {
+                    window.toggleSidebar();
+                }
+            } catch (e) {}
+        }
+
+        window._spCloseMobileDrawer = closeOverlaySidebarIfOpen;
+
         function getCages(measList) {
             const list = measList || (typeof measurements !== 'undefined' ? measurements : []);
             return Array.isArray(list) ? list.filter(m => m && m.type === 'cage') : [];
@@ -143,16 +193,23 @@
         function getSelectedCage() {
             const list = getCages();
             if (!list.length) return null;
-            return list.find(c => c.id === state.selectedId) || null;
+            return list.find(c => c.id === state.selectedId) || list[list.length - 1];
         }
 
-        // Escala anatómica realista: calibrada en cm o proporcional a columna completa (~920 mm)
+        function getImgDims(img) {
+            if (!img) return { w: 1000, h: 1200 };
+            return {
+                w: img.naturalWidth || img.width || 1000,
+                h: img.naturalHeight || img.height || 1200
+            };
+        }
+
         function mmToPx(mm, stageCm, scaleMul, refHeightFallback) {
             const mul = (typeof scaleMul === 'number' && scaleMul > 0) ? scaleMul : 1.0;
             if (stageCm && stageCm > 0) {
                 return ((mm / 10) / stageCm) * mul;
             }
-            const imgH = (typeof bgImage !== 'undefined' && bgImage && bgImage.height) ? bgImage.height : (refHeightFallback || 1200);
+            const imgH = (typeof bgImage !== 'undefined' && bgImage) ? getImgDims(bgImage).h : (refHeightFallback || 1200);
             const pxPerMm = imgH / 920;
             return mm * pxPerMm * mul;
         }
@@ -165,17 +222,36 @@
         // ====================================================================
         // 1. CAMPO BIOMECÁNICO CONTINUO (IDÉNTICO PARA IMAGEN Y MEDICIONES)
         // ====================================================================
+        function findLumbarSpanAboveCages(measList, lowestCageY, imgH) {
+            // Detecta hasta qué altura llegan las mediciones lumbares (L1-S1 / L4-S1) para asegurar 100% de lordosis en toda la zona lumbar
+            let minLumbarY = lowestCageY - imgH * 0.36;
+            if (Array.isArray(measList)) {
+                measList.forEach(m => {
+                    if (!m || !Array.isArray(m.points)) return;
+                    const label = `${m.type || ''} ${m.title || ''} ${m.subType || ''}`.toLowerCase();
+                    if (/l1|l4|ll|lordos/.test(label)) {
+                        m.points.forEach(p => {
+                            if (p && typeof p.y === 'number' && p.y < lowestCageY && (lowestCageY - p.y) < imgH * 0.72) {
+                                if (p.y < minLumbarY) minLumbarY = p.y - imgH * 0.02;
+                            }
+                        });
+                    }
+                });
+            }
+            return Math.max(imgH * 0.34, Math.min(imgH * 0.72, lowestCageY - minLumbarY));
+        }
+
         function buildCageDeformationField(imgH, stageCm, measList) {
             const alpha = (state.simPct || 0) / 100;
-            if (alpha <= 0 || window.ostSimActive || window.coronalCorrPct > 0) return null;
+            if (alpha <= 0 || window.ostSimActive) return null;
 
             const latCages = getLateralActiveCages(measList);
             if (!latCages.length) return null;
 
             const H = Math.max(100, imgH || 1200);
-            const cages = latCages.slice().sort((a, b) => b.y - a.y); // De abajo hacia arriba
+            const cages = latCages.slice().sort((a, b) => b.y - a.y);
+            const dynamicLumbarConstZone = findLumbarSpanAboveCages(measList, cages[0].y, H);
 
-            // Pivote posterior-central de la zona instrumentada
             let xpSum = 0;
             const cageParams = cages.map(c => {
                 const preset = APPROACH_PRESETS[c.approach] || APPROACH_PRESETS.TLIF;
@@ -183,14 +259,13 @@
                 const wPx = mmToPx(c.depthMm || 26, stageCm, c.scaleMul || 1.0, H);
                 const dir = c.dir || 1;
                 const netRad = ((Number(c.angleDeg) || 0) * preset.gainFactor * alpha * Math.PI) / 180;
-                const phi = -dir * netRad; // En Canvas (+x derecha, +y abajo): lordosis gira hacia posterior
-                const hRamp = Math.max(hPx * 1.15, H * 0.018);
-                // Inicia justo encima del platillo inferior (S1 queda 100% fijo sin alterar PI/SS)
-                const yBot = c.y + hPx * 0.12;
+                const phi = -dir * netRad;
+                const hRamp = Math.max(hPx * 1.1, H * 0.016);
+                const yBot = c.y + hPx * 0.10;
                 const yTop = yBot - hRamp;
                 const isCerv = (c.approach === 'ACDF' || String(c.level || '').toUpperCase().startsWith('C'));
-                const constZone = H * (isCerv ? 0.14 : 0.25);
-                const taperZone = H * (isCerv ? 0.16 : 0.35);
+                const constZone = isCerv ? (H * 0.22) : dynamicLumbarConstZone;
+                const taperZone = H * (isCerv ? 0.18 : 0.34);
 
                 xpSum += (c.x - dir * wPx * 0.25);
                 return { c, phi, hRamp, yBot, yTop, constZone, taperZone };
@@ -210,19 +285,16 @@
                     } else {
                         const sAbove = p.yTop - y;
                         if (sAbove <= p.constZone) {
-                            // Rotación rígida completa en el segmento lumbar (L1-S1 / L4-S1 exactos)
                             total += p.phi;
                         } else {
-                            // Compensación torácica suave para no deformar la parte superior de la placa
                             const u = smoothstep((sAbove - p.constZone) / p.taperZone);
-                            total += p.phi * (1 - 0.70 * u);
+                            total += p.phi * (1 - 0.65 * u);
                         }
                     }
                 }
                 return total;
             }
 
-            // Integración rápida del eje vertebral desde abajo hacia arriba (240 muestras)
             const N = 240;
             const step = H / N;
             const psiArr = new Float64Array(N + 1);
@@ -264,7 +336,6 @@
             }
 
             function invert(tx, ty) {
-                // Inversión iterativa de alta precisión (< 0.01 px) para arrastrar puntos estando activo
                 let bx = tx;
                 let by = ty;
                 for (let k = 0; k < 5; k++) {
@@ -279,7 +350,7 @@
         }
 
         // ====================================================================
-        // 2. SINCRONIZACIÓN DE MEDICIONES (BACKUP BASE ↔ TRANSFORMACIÓN LIVE)
+        // 2. SINCRONIZACIÓN DE MEDICIONES (PROTEGIDA CONTRA _basePoints DE OSTEOTOMÍA)
         // ====================================================================
         function restoreAllCageBaseMeasurements(measList) {
             if (!Array.isArray(measList)) return;
@@ -287,6 +358,12 @@
                 if (!m || m.type === 'cage') return;
                 if (Array.isArray(m._cageBasePoints)) {
                     m.points = m._cageBasePoints.map(p => ({ x: p.x, y: p.y }));
+                    if (Array.isArray(m._cageOrigOstBase)) {
+                        m._basePoints = m._cageOrigOstBase.map(p => ({ x: p.x, y: p.y }));
+                        delete m._cageOrigOstBase;
+                    } else if (Array.isArray(m._basePoints) && m._basePoints.length === m.points.length) {
+                        m._basePoints = m.points.map(p => ({ x: p.x, y: p.y }));
+                    }
                     delete m._cageBasePoints;
                 }
                 if (m._cageBaseTextPos) {
@@ -311,11 +388,10 @@
             cachedField = field;
 
             if (!field) {
-                restoreAllCageBaseMeasurements(measList);
+                if (wasSimActive) restoreAllCageBaseMeasurements(measList);
                 return;
             }
 
-            // Al activar la simulación por primera vez, guardar copia exacta de resultados base
             if (!wasSimActive) {
                 try {
                     window._preCageBaseResults = JSON.parse(JSON.stringify(window.currentResults || {}));
@@ -324,7 +400,6 @@
                 }
             }
 
-            // Si el usuario está arrastrando un punto o etiqueta estando "Aplicar" activo, actualizar su base inversa
             const activeDrag = (typeof dragObj !== 'undefined' && dragObj && dragObj.item) ? dragObj : null;
             if (activeDrag && activeDrag.item.type !== 'cage') {
                 const it = activeDrag.item;
@@ -341,16 +416,17 @@
 
             measList.forEach(m => {
                 if (!m || m.type === 'cage' || m.type === 'osteotomy') return;
-                if (m === curDrawing) return; // No interferir con una medición a medio trazar
+                if (m === curDrawing) return;
                 if (!Array.isArray(m.points) || !m.points.length) return;
 
-                // Guardar coordenadas base originales si aún no existen
                 if (!Array.isArray(m._cageBasePoints) || m._cageBasePoints.length !== m.points.length) {
                     if (wasSimActive) {
-                        // Medición creada estando la simulación ya activa: invertir para guardar su base real
                         m._cageBasePoints = m.points.map(p => field.invert(p.x, p.y));
                     } else {
                         m._cageBasePoints = m.points.map(p => ({ x: p.x, y: p.y }));
+                    }
+                    if (Array.isArray(m._basePoints)) {
+                        m._cageOrigOstBase = m._basePoints.map(p => ({ x: p.x, y: p.y }));
                     }
                 }
                 if (m.textPos && !m._cageBaseTextPos) {
@@ -364,7 +440,6 @@
                     }
                 }
 
-                // Aplicar el MISMO campo de deformación que a la radiografía
                 for (let i = 0; i < m._cageBasePoints.length; i++) {
                     const bp = m._cageBasePoints[i];
                     const trPt = field.transform(bp.x, bp.y);
@@ -381,6 +456,11 @@
                     }
                 }
 
+                // Sincronizar _basePoints mientras cageSimActive está activo para que osteotomia.js no revierta m.points
+                if (!window.ostSimActive && Array.isArray(m._basePoints) && m._basePoints.length === m.points.length) {
+                    m._basePoints = m.points.map(p => ({ x: p.x, y: p.y }));
+                }
+
                 if (m._cageBaseTextPos) {
                     const trTxt = field.transform(m._cageBaseTextPos.x, m._cageBaseTextPos.y);
                     m.textPos = { x: trTxt.x, y: trTxt.y };
@@ -392,7 +472,7 @@
         }
 
         // ====================================================================
-        // 3. INTERCEPTOR DE IMAGEN (DEFORMACIÓN SUAVE 100% ALINEADA A PUNTOS)
+        // 3. INTERCEPTOR DE IMAGEN (SAFARI / iPadOS / ANDROID SAFE)
         // ====================================================================
         const prevCageDrawImage = CanvasRenderingContext2D.prototype.drawImage;
         CanvasRenderingContext2D.prototype.drawImage = function(img, x, y) {
@@ -400,46 +480,64 @@
             const isTargetExport = (exportActiveStageImg && img === exportActiveStageImg);
 
             if (
-                arguments.length === 3 && x === 0 && y === 0 &&
+                (arguments.length === 3 || arguments.length === 5) && x === 0 && y === 0 &&
                 (isTargetLive || isTargetExport) &&
-                cachedField && state.simPct > 0 && !window.ostSimActive && !window.coronalCorrPct
+                cachedField && state.simPct > 0 && !window.ostSimActive
             ) {
-                const field = cachedField;
-                const strips = 136;
-                const stripH = img.height / strips;
+                const dims = getImgDims(img);
+                const iw = dims.w;
+                const ih = dims.h;
+                if (iw > 10 && ih > 10) {
+                    const dstW = (arguments.length === 5 && arguments[3] > 0) ? arguments[3] : (img.width || iw);
+                    const dstH = (arguments.length === 5 && arguments[4] > 0) ? arguments[4] : (img.height || ih);
+                    const scaleX = dstW / iw;
+                    const scaleY = dstH / ih;
 
-                for (let i = 0; i < strips; i++) {
-                    const sy = i * stripH;
-                    const midY = sy + stripH / 2;
-                    const sMid = field.sample(midY);
-                    const sPrev = field.sample(Math.max(0, sy));
-                    const sNext = field.sample(Math.min(img.height, sy + stripH));
-                    const dPsi = Math.abs(sNext.psi - sPrev.psi);
+                    const field = cachedField;
+                    const strips = 120;
+                    const stripH = dstH / strips;
 
-                    // Solapamiento dinámico con píxeles reales adyacentes (escala 1:1, sin grietas negras)
-                    const padHalf = Math.min(26, Math.max(0.9, dPsi * img.width * 0.48));
-                    const srcY = Math.max(0, sy - padHalf);
-                    const srcBot = Math.min(img.height, sy + stripH + padHalf);
-                    const srcH = srcBot - srcY;
-                    const localTopY = srcY - midY;
+                    for (let i = 0; i < strips; i++) {
+                        const sy = i * stripH;
+                        const midY = sy + stripH / 2;
+                        const sMid = field.sample(midY);
+                        const sPrev = field.sample(Math.max(0, sy));
+                        const sNext = field.sample(Math.min(dstH, sy + stripH));
+                        const dPsi = Math.abs(sNext.psi - sPrev.psi);
 
-                    this.save();
-                    this.translate(field.xp + sMid.dx, midY + sMid.dy);
-                    this.rotate(sMid.psi);
-                    prevCageDrawImage.call(
-                        this, img,
-                        0, srcY, img.width, srcH,
-                        -field.xp, localTopY, img.width, srcH
-                    );
-                    this.restore();
+                        const padHalf = Math.min(24, Math.max(1.0, dPsi * dstW * 0.45));
+                        const dstTop = Math.max(0, sy - padHalf);
+                        const dstBot = Math.min(dstH, sy + stripH + padHalf);
+                        const sliceDstH = dstBot - dstTop;
+                        if (sliceDstH < 0.5) continue;
+
+                        // Clamping estricto en espacio natural de imagen (evita IndexSizeError en iPad/Safari)
+                        const srcY = Math.max(0, Math.min(ih - 1, dstTop / scaleY));
+                        const srcBot = Math.max(srcY + 1, Math.min(ih, dstBot / scaleY));
+                        const srcH = srcBot - srcY;
+                        if (srcH < 0.5) continue;
+
+                        const localTopY = (srcY * scaleY) - midY;
+                        const drawSliceH = srcH * scaleY;
+
+                        this.save();
+                        this.translate(field.xp + sMid.dx, midY + sMid.dy);
+                        this.rotate(sMid.psi);
+                        prevCageDrawImage.call(
+                            this, img,
+                            0, srcY, iw, srcH,
+                            -field.xp, localTopY, iw * scaleX, drawSliceH
+                        );
+                        this.restore();
+                    }
+                    return;
                 }
-                return;
             }
             return prevCageDrawImage.apply(this, arguments);
         };
 
         // ====================================================================
-        // 4. PANEL DE RESULTADOS EN VIVO (BASE → CORREGIDO)
+        // 4. RESULTADOS EN VIVO (SINCRONIZADOS EN PANEL FLOTANTE Y BARRA 7C)
         // ====================================================================
         function computeEstimatedSummary(measList) {
             const cages = getCages(measList);
@@ -471,26 +569,22 @@
             return `${n}${unit || ''}`;
         }
 
-        function updateProjectionUI() {
-            const box = document.getElementById('cage-proj-body');
-            if (!box) return;
+        function buildProjectionHtml() {
             const est = computeEstimatedSummary();
             const isEs = isEsLang();
 
             if (est.count === 0) {
-                box.innerHTML = `<div class="text-[10px] text-gray-500 italic">${isEs ? 'Coloca una caja en el disco y pulsa "✅ Aplicar Corrección" para recalcular las mediciones en vivo.' : 'Place a cage in a disc space and click "✅ Apply Correction" to recalculate measurements live.'}</div>`;
-                return;
+                return `<div class="text-[10px] text-gray-500 italic">${isEs ? 'Coloca una caja en el disco y pulsa "✅ Aplicar Corrección".' : 'Place a cage in a disc space and click "✅ Apply Correction".'}</div>`;
             }
 
             const lines = [];
             if (est.nomLum > 0) {
-                lines.push(`<div class="flex justify-between"><span>${isEs ? 'Cuña lumbar (ganancia est.):' : 'Lumbar wedge (est. gain):'}</span><strong class="text-amber-300">+${est.nomLum}° (+${est.netLum.toFixed(1)}°)</strong></div>`);
+                lines.push(`<div class="flex justify-between"><span>${isEs ? 'Cuña lumbar (est.):' : 'Lumbar wedge (est.):'}</span><strong class="text-amber-300">+${est.nomLum}° (+${est.netLum.toFixed(1)}°)</strong></div>`);
             }
             if (est.nomCerv > 0) {
-                lines.push(`<div class="flex justify-between"><span>${isEs ? 'Cuña cervical (ganancia est.):' : 'Cervical wedge (est. gain):'}</span><strong class="text-cyan-300">+${est.nomCerv}° (+${est.netCerv.toFixed(1)}°)</strong></div>`);
+                lines.push(`<div class="flex justify-between"><span>${isEs ? 'Cuña cervical (est.):' : 'Cervical wedge (est.):'}</span><strong class="text-cyan-300">+${est.nomCerv}° (+${est.netCerv.toFixed(1)}°)</strong></div>`);
             }
 
-            // Cuando "Aplicar" está ACTIVO, mostrar el cambio REAL recalculado por SpinePlan (Base → Corregido)
             if (window.cageSimActive && window._preCageBaseResults && window.currentResults) {
                 const base = window._preCageBaseResults;
                 const live = window.currentResults;
@@ -529,13 +623,21 @@
                 }
 
                 if (!anyLiveRow) {
-                    lines.push(`<div class="text-[9.5px] text-sky-300/90 pt-0.5">${isEs ? '💡 Mide L1-S1, L4-S1 o L1-PA para ver aquí su recálculo en vivo.' : '💡 Measure L1-S1, L4-S1, or L1-PA to see live before → after angles here.'}</div>`);
+                    lines.push(`<div class="text-[9.5px] text-sky-300/90 pt-0.5">${isEs ? '💡 Mide L1-S1, L4-S1 o L1-PA para ver aquí su recálculo en vivo.' : '💡 Measure L1-S1, L4-S1, or L1-PA to see live angles here.'}</div>`);
                 }
             } else {
-                lines.push(`<div class="text-[9.5px] text-amber-200/85 pt-0.5">${isEs ? 'Pulsa "✅ Aplicar Corrección" para actualizar las mediciones y la radiografía.' : 'Click "✅ Apply Correction" to update live measurements and X-ray.'}</div>`);
+                lines.push(`<div class="text-[9.5px] text-amber-200/85 pt-0.5">${isEs ? 'Pulsa "✅ Aplicar Corrección" para actualizar mediciones y Rx.' : 'Click "✅ Apply Correction" to update measurements & X-ray.'}</div>`);
             }
 
-            box.innerHTML = lines.join('');
+            return lines.join('');
+        }
+
+        function updateProjectionUI() {
+            const html = buildProjectionHtml();
+            const sideBox = document.getElementById('cage-proj-body');
+            if (sideBox) sideBox.innerHTML = html;
+            const floatBox = document.getElementById('cage-fl-proj');
+            if (floatBox) floatBox.innerHTML = html;
         }
 
         // ====================================================================
@@ -553,7 +655,7 @@
             const wPx = mmToPx(cage.depthMm || 26, stageCm, cage.scaleMul || 1.0, imgH);
             const dir = cage.view === 'lateral' ? (cage.dir || 1) : 1;
             const rad = ((cage.rotDeg || 0) * Math.PI) / 180 + pose.psi;
-            const dist = (wPx / 2) + (13 / sc);
+            const dist = (wPx / 2) + (14 / sc);
             return {
                 x: pose.x + Math.cos(rad) * dist * dir,
                 y: pose.y + Math.sin(rad) * dist * dir
@@ -588,8 +690,8 @@
                 targetCtx.save();
                 targetCtx.shadowColor = '#facc15';
                 targetCtx.shadowBlur = 8 / sc;
-                targetCtx.strokeStyle = 'rgba(250, 204, 21, 0.78)';
-                targetCtx.lineWidth = 1.3 / sc;
+                targetCtx.strokeStyle = 'rgba(250, 204, 21, 0.80)';
+                targetCtx.lineWidth = 1.4 / sc;
                 targetCtx.beginPath();
                 targetCtx.rect(-halfW - 2.5 / sc, -Math.max(hAnt, hPost) - 2.5 / sc, wPx + 5 / sc, Math.max(hAnt, hPost) * 2 + 5 / sc);
                 targetCtx.stroke();
@@ -789,7 +891,7 @@
                 targetCtx.setLineDash([]);
 
                 targetCtx.beginPath();
-                targetCtx.arc(hPos.x, hPos.y, 3.8 / sc, 0, 2 * Math.PI);
+                targetCtx.arc(hPos.x, hPos.y, (isTouchLike() ? 5.2 : 4.0) / sc, 0, 2 * Math.PI);
                 targetCtx.fillStyle = '#facc15';
                 targetCtx.fill();
                 targetCtx.lineWidth = 1.1 / sc;
@@ -828,7 +930,171 @@
         }
 
         // ====================================================================
-        // 6. SINCRONIZACIÓN UI Y PANEL 7C
+        // 6. PANEL FLOTANTE EN VIVO SOBRE LA RADIOGRAFÍA (PC, TABLET Y CELULAR)
+        // ====================================================================
+        function ensureFloatingCagePanel() {
+            let panel = document.getElementById('sp-cage-float-panel');
+            if (panel) return panel;
+
+            const container = document.getElementById('canvas-container') || document.body;
+            const lvlOpts = LEVELS_LIST.map(l => `<option value="${l}">${l}</option>`).join('');
+            const appBtns = ['ALIF', 'TLIF', 'XLIF', 'ACDF'].map(a =>
+                `<button type="button" data-cage-fl-app="${a}" class="flex-1 py-0.5 rounded text-[10px] font-bold bg-gray-800 text-gray-300 border border-gray-700">${a}</button>`
+            ).join('');
+
+            panel = document.createElement('div');
+            panel.id = 'sp-cage-float-panel';
+            panel.className = 'hidden absolute top-14 right-2 sm:right-3 bg-gray-950/95 border border-amber-500/85 rounded-xl shadow-2xl z-40 backdrop-blur-md select-none text-xs text-gray-200 overflow-hidden';
+            panel.style.width = window.innerWidth < 640 ? '262px' : '295px';
+            panel.style.maxWidth = '92vw';
+
+            panel.innerHTML = `
+                <div id="sp-cage-fl-hdr" class="flex items-center justify-between gap-2 bg-gray-900 px-3 py-2 border-b border-gray-800 cursor-move">
+                    <div class="flex items-center gap-1.5 pointer-events-none">
+                        <span>🧱</span>
+                        <span id="sp-cage-fl-title" class="font-bold text-amber-300 text-[11.5px]">Caja Intersomática (En Vivo)</span>
+                    </div>
+                    <div class="flex items-center gap-1">
+                        <button type="button" id="sp-cage-fl-min" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-[11px] font-bold leading-none">−</button>
+                        <button type="button" id="sp-cage-fl-close" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-[11px] font-bold leading-none">&times;</button>
+                    </div>
+                </div>
+                <div id="sp-cage-fl-body" class="p-2.5 space-y-2 cursor-default max-h-[72vh] overflow-y-auto">
+                    <button type="button" id="cage-fl-sim-btn" class="w-full py-2 px-3 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400 shadow">✅ Aplicar Corrección</button>
+
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-[10px]">
+                            <span id="cage-fl-sim-lbl" class="text-gray-300">Nivel de Corrección:</span>
+                            <span id="cage-fl-sim-val" class="font-bold text-emerald-300">0%</span>
+                        </div>
+                        <input type="range" id="cage-fl-sim-slider" min="0" max="100" step="5" value="0" class="w-full accent-emerald-400 cursor-pointer">
+                    </div>
+
+                    <div id="cage-fl-proj" class="bg-emerald-950/35 border border-emerald-700/50 rounded-lg p-2 text-[10.5px] text-gray-200 space-y-0.5"></div>
+
+                    <div class="border-t border-gray-800 pt-2 space-y-1.5">
+                        <div class="flex gap-1">${appBtns}</div>
+                        <div class="flex items-center justify-between gap-1.5">
+                            <select id="cage-fl-level" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-[10.5px] text-white font-bold">${lvlOpts}</select>
+                            <div class="flex items-center gap-1">
+                                <button type="button" id="cage-fl-ti" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-700 text-white">Ti</button>
+                                <button type="button" id="cage-fl-peek" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-300">PEEK</button>
+                                <button type="button" id="cage-fl-flip" title="Voltear lado anterior / Flip anterior side" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-800 hover:bg-gray-700 text-amber-300 border border-gray-700">⇄</button>
+                            </div>
+                        </div>
+                        <div id="cage-fl-angles" class="flex gap-1"></div>
+                        <div class="grid grid-cols-2 gap-2 pt-0.5">
+                            <div>
+                                <div class="flex justify-between text-[9.5px] text-gray-400"><span>Alt.</span><span id="cage-fl-h-val" class="text-amber-300 font-bold">12mm</span></div>
+                                <input type="range" id="cage-fl-h-slider" min="4" max="18" step="1" value="12" class="w-full accent-amber-400">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-[9.5px] text-gray-400"><span>Esc.</span><span id="cage-fl-s-val" class="text-indigo-300 font-bold">1.0×</span></div>
+                                <input type="range" id="cage-fl-s-slider" min="50" max="150" step="5" value="100" class="w-full accent-indigo-400">
+                            </div>
+                        </div>
+                        <div class="flex justify-between items-center gap-1.5 pt-1">
+                            <button type="button" id="cage-fl-add" class="flex-1 bg-amber-700/80 hover:bg-amber-600 text-white font-bold py-1 px-2 rounded text-[10px]">+ Otra Caja</button>
+                            <button type="button" id="cage-fl-del" class="bg-red-900/75 hover:bg-red-700 text-red-100 font-bold py-1 px-2 rounded text-[10px]">🗑️</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            container.appendChild(panel);
+
+            // Aislamiento total de eventos táctiles/mouse del panel flotante respecto al canvas
+            ['mousedown', 'touchstart', 'pointerdown', 'wheel'].forEach(ev => {
+                panel.addEventListener(ev, e => e.stopPropagation(), { passive: ev === 'wheel' || ev === 'touchstart' });
+            });
+
+            // Arrastre limpio desde cabecera (PC, tablet y celular)
+            const hdr = document.getElementById('sp-cage-fl-hdr');
+            let dragP = null;
+            const startD = (cx, cy) => {
+                const r = panel.getBoundingClientRect();
+                const pr = (panel.offsetParent || document.body).getBoundingClientRect();
+                panel.style.right = 'auto';
+                panel.style.left = `${r.left - pr.left}px`;
+                panel.style.top = `${r.top - pr.top}px`;
+                dragP = { sx: cx, sy: cy, ox: r.left - pr.left, oy: r.top - pr.top };
+            };
+            const moveD = (cx, cy) => {
+                if (!dragP) return;
+                const pw = panel.offsetParent ? panel.offsetParent.clientWidth : window.innerWidth;
+                const ph = panel.offsetParent ? panel.offsetParent.clientHeight : window.innerHeight;
+                panel.style.left = `${Math.max(4, Math.min(pw - panel.offsetWidth - 4, dragP.ox + (cx - dragP.sx)))}px`;
+                panel.style.top = `${Math.max(4, Math.min(ph - 44, dragP.oy + (cy - dragP.sy)))}px`;
+            };
+            const endD = () => { dragP = null; };
+
+            hdr.addEventListener('mousedown', e => { if (e.target.tagName !== 'BUTTON') startD(e.clientX, e.clientY); });
+            window.addEventListener('mousemove', e => { if (dragP) moveD(e.clientX, e.clientY); });
+            window.addEventListener('mouseup', endD);
+
+            hdr.addEventListener('touchstart', e => { if (e.target.tagName !== 'BUTTON' && e.touches.length === 1) startD(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+            window.addEventListener('touchmove', e => { if (dragP && e.touches.length === 1) moveD(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+            window.addEventListener('touchend', endD);
+
+            document.getElementById('sp-cage-fl-close').onclick = () => {
+                state.floatOpen = false;
+                panel.classList.add('hidden');
+            };
+            document.getElementById('sp-cage-fl-min').onclick = () => {
+                state.floatCollapsed = !state.floatCollapsed;
+                document.getElementById('sp-cage-fl-body').classList.toggle('hidden', state.floatCollapsed);
+                document.getElementById('sp-cage-fl-min').innerText = state.floatCollapsed ? '+' : '−';
+            };
+            document.getElementById('cage-fl-sim-btn').onclick = () => setSimPct(state.simPct > 0 ? 0 : 100);
+            document.getElementById('cage-fl-sim-slider').addEventListener('input', function() { setSimPct(Number(this.value) || 0); });
+
+            panel.querySelectorAll('[data-cage-fl-app]').forEach(btn => {
+                btn.onclick = () => selectApproachPreset(btn.getAttribute('data-cage-fl-app'), true);
+            });
+            document.getElementById('cage-fl-level').onchange = function() {
+                state.level = this.value;
+                applyPropToSelected('level', state.level);
+                refreshCageUI();
+            };
+            document.getElementById('cage-fl-ti').onclick = () => { state.material = 'titanium'; applyPropToSelected('material', 'titanium'); refreshCageUI(); };
+            document.getElementById('cage-fl-peek').onclick = () => { state.material = 'peek'; applyPropToSelected('material', 'peek'); refreshCageUI(); };
+            document.getElementById('cage-fl-flip').onclick = flipSelectedCageDir;
+            document.getElementById('cage-fl-h-slider').addEventListener('input', function() {
+                state.heightMm = Number(this.value) || 10;
+                applyPropToSelected('heightMm', state.heightMm);
+                refreshCageUI();
+            });
+            document.getElementById('cage-fl-s-slider').addEventListener('input', function() {
+                state.scaleMul = (Number(this.value) || 100) / 100;
+                const sel = getSelectedCage();
+                if (sel) sel.scaleMul = state.scaleMul;
+                else getCages().forEach(c => { c.scaleMul = state.scaleMul; });
+                if (typeof draw === 'function') draw();
+                refreshCageUI();
+            });
+            document.getElementById('cage-fl-add').onclick = () => startOrStopCagePlacement(state.view || 'lateral');
+            document.getElementById('cage-fl-del').onclick = deleteSelectedCage;
+
+            return panel;
+        }
+
+        function openFloatingCagePanel(forceOpen) {
+            const panel = ensureFloatingCagePanel();
+            state.floatOpen = forceOpen ? true : !state.floatOpen;
+            if (state.floatOpen) {
+                closeOverlaySidebarIfOpen();
+                state.floatCollapsed = false;
+                document.getElementById('sp-cage-fl-body').classList.remove('hidden');
+                document.getElementById('sp-cage-fl-min').innerText = '−';
+                panel.classList.remove('hidden');
+                refreshCageUI();
+            } else {
+                panel.classList.add('hidden');
+            }
+        }
+
+        // ====================================================================
+        // 7. SINCRONIZACIÓN UI Y ACCIONES
         // ====================================================================
         function applyPropToSelected(prop, val) {
             const sel = getSelectedCage();
@@ -836,6 +1102,29 @@
             sel[prop] = val;
             if (typeof draw === 'function') draw();
             updateProjectionUI();
+        }
+
+        function flipSelectedCageDir() {
+            const sel = getSelectedCage();
+            if (sel) {
+                sel.dir = (sel.dir === -1) ? 1 : -1;
+                state.dir = sel.dir;
+                if (typeof draw === 'function') draw();
+            } else {
+                state.dir = (state.dir === -1) ? 1 : -1;
+            }
+        }
+
+        function deleteSelectedCage() {
+            const sel = getSelectedCage();
+            if (!sel) return;
+            measurements = measurements.filter(m => m.id !== sel.id);
+            if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
+            const rem = getCages();
+            state.selectedId = rem.length ? rem[rem.length - 1].id : null;
+            if (!getLateralActiveCages().length) state.simPct = 0;
+            if (typeof draw === 'function') draw();
+            refreshCageUI();
         }
 
         function selectApproachPreset(appKey, syncSelected) {
@@ -894,9 +1183,22 @@
                 }
                 return;
             }
+
+            // Si había corrección coronal residual de otra placa, limpiarla para que no bloquee la simulación lateral
+            if (newPct > 0 && window.coronalCorrPct > 0) {
+                window.coronalCorrPct = 0;
+            }
+
             state.simPct = Math.max(0, Math.min(100, Number(newPct) || 0));
+
+            // Si el usuario tocó Aplicar desde la barra lateral en celular/tablet, abrir el panel flotante y cerrar el menú
+            if (state.simPct > 0 && window.innerWidth < 1100 && !state.floatOpen) {
+                openFloatingCagePanel(true);
+            }
+
             if (typeof draw === 'function') draw();
             refreshCageUI();
+
             if (typeof updateStatus === 'function') {
                 if (state.simPct > 0) {
                     updateStatus(isEsLang()
@@ -911,8 +1213,12 @@
         }
 
         function refreshCageUI() {
-            document.querySelectorAll('[data-cage-app]').forEach(btn => {
-                const active = btn.getAttribute('data-cage-app') === state.approach;
+            const isEs = isEsLang();
+            const isOn = state.simPct > 0;
+
+            document.querySelectorAll('[data-cage-app], [data-cage-fl-app]').forEach(btn => {
+                const key = btn.getAttribute('data-cage-app') || btn.getAttribute('data-cage-fl-app');
+                const active = key === state.approach;
                 btn.className = active
                     ? 'flex-1 py-1 rounded text-[10px] font-bold bg-amber-600 text-white border border-amber-400'
                     : 'flex-1 py-1 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700';
@@ -920,14 +1226,16 @@
 
             const mTi = document.getElementById('cage-mat-ti');
             const mPk = document.getElementById('cage-mat-peek');
+            const fTi = document.getElementById('cage-fl-ti');
+            const fPk = document.getElementById('cage-fl-peek');
+            const isTi = state.material === 'titanium';
             if (mTi && mPk) {
-                const isTi = state.material === 'titanium';
-                mTi.className = isTi
-                    ? 'flex-1 py-1 rounded text-[10px] font-bold bg-sky-700 text-white border border-sky-400'
-                    : 'flex-1 py-1 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700';
-                mPk.className = !isTi
-                    ? 'flex-1 py-1 rounded text-[10px] font-bold bg-amber-700 text-white border border-amber-400'
-                    : 'flex-1 py-1 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700';
+                mTi.className = isTi ? 'flex-1 py-1 rounded text-[10px] font-bold bg-sky-700 text-white border border-sky-400' : 'flex-1 py-1 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700';
+                mPk.className = !isTi ? 'flex-1 py-1 rounded text-[10px] font-bold bg-amber-700 text-white border border-amber-400' : 'flex-1 py-1 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700';
+            }
+            if (fTi && fPk) {
+                fTi.className = isTi ? 'px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-700 text-white border border-sky-400' : 'px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700';
+                fPk.className = !isTi ? 'px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-700 text-white border border-amber-400' : 'px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700';
             }
 
             const bLat = document.getElementById('btn-cage-lat');
@@ -935,55 +1243,63 @@
             if (bLat) bLat.innerText = (state.placing && state.view === 'lateral') ? tr('cage_btn_stop', '✅ Stop') : tr('cage_btn_lat', '🧱 Lateral');
             if (bAp)  bAp.innerText  = (state.placing && state.view === 'ap')      ? tr('cage_btn_stop', '✅ Stop') : tr('cage_btn_ap', '🧱 AP');
 
-            const angWrap = document.getElementById('cage-angle-pills');
-            if (angWrap) {
-                const p = APPROACH_PRESETS[state.approach] || APPROACH_PRESETS.ALIF;
-                angWrap.innerHTML = p.angles.map(a => {
+            // Ángulos en sidebar y en panel flotante
+            const p = APPROACH_PRESETS[state.approach] || APPROACH_PRESETS.ALIF;
+            ['cage-angle-pills', 'cage-fl-angles'].forEach(wrapId => {
+                const wrap = document.getElementById(wrapId);
+                if (!wrap) return;
+                wrap.innerHTML = p.angles.map(a => {
                     const act = Number(state.angleDeg) === a;
                     const cls = act
                         ? 'flex-1 py-1 rounded text-[10px] font-bold bg-emerald-600 text-white border border-emerald-400'
                         : 'flex-1 py-1 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700';
                     return `<button type="button" data-cage-ang="${a}" class="${cls}">${a}°</button>`;
                 }).join('');
-                angWrap.querySelectorAll('[data-cage-ang]').forEach(b => {
+                wrap.querySelectorAll('[data-cage-ang]').forEach(b => {
                     b.onclick = () => {
                         state.angleDeg = Number(b.getAttribute('data-cage-ang'));
                         applyPropToSelected('angleDeg', state.angleDeg);
                         refreshCageUI();
                     };
                 });
-            }
+            });
 
-            const lvlSel = document.getElementById('cage-level-sel');
-            if (lvlSel) lvlSel.value = state.level;
+            ['cage-level-sel', 'cage-fl-level'].forEach(id => { const el = document.getElementById(id); if (el) el.value = state.level; });
 
-            const hSl = document.getElementById('cage-h-slider');
-            const hVal = document.getElementById('cage-h-val');
+            const hSl = document.getElementById('cage-h-slider'), hVal = document.getElementById('cage-h-val');
             if (hSl && hVal) { hSl.value = state.heightMm; hVal.innerText = `${state.heightMm} mm`; }
+            const fhSl = document.getElementById('cage-fl-h-slider'), fhVal = document.getElementById('cage-fl-h-val');
+            if (fhSl && fhVal) { fhSl.value = state.heightMm; fhVal.innerText = `${state.heightMm}mm`; }
 
-            const wSl = document.getElementById('cage-w-slider');
-            const wVal = document.getElementById('cage-w-val');
+            const wSl = document.getElementById('cage-w-slider'), wVal = document.getElementById('cage-w-val');
             if (wSl && wVal) { wSl.value = state.depthMm; wVal.innerText = `${state.depthMm} mm`; }
 
-            const sSl = document.getElementById('cage-scale-slider');
-            const sVal = document.getElementById('cage-scale-val');
+            const sSl = document.getElementById('cage-scale-slider'), sVal = document.getElementById('cage-scale-val');
             if (sSl && sVal) { sSl.value = Math.round(state.scaleMul * 100); sVal.innerText = `${state.scaleMul.toFixed(2)}×`; }
+            const fsSl = document.getElementById('cage-fl-s-slider'), fsVal = document.getElementById('cage-fl-s-val');
+            if (fsSl && fsVal) { fsSl.value = Math.round(state.scaleMul * 100); fsVal.innerText = `${state.scaleMul.toFixed(1)}×`; }
 
-            const rSl = document.getElementById('cage-rot-slider');
-            const rVal = document.getElementById('cage-rot-val');
+            const rSl = document.getElementById('cage-rot-slider'), rVal = document.getElementById('cage-rot-val');
             if (rSl && rVal) { rSl.value = Math.round(state.rotDeg); rVal.innerText = `${Math.round(state.rotDeg)}°`; }
 
-            const simSl = document.getElementById('cage-sim-slider');
-            const simVal = document.getElementById('cage-sim-val');
-            const simBtn = document.getElementById('cage-sim-toggle');
-            if (simSl && simVal) { simSl.value = state.simPct; simVal.innerText = `${state.simPct}%`; }
-            if (simBtn) {
-                const isOn = state.simPct > 0;
-                simBtn.innerText = isOn ? tr('cage_sim_revert', '↩️ Revert to Original') : tr('cage_sim_apply', '✅ Apply Correction');
-                simBtn.className = isOn
-                    ? 'w-full py-2 px-3 rounded-lg text-xs font-extrabold bg-amber-600 hover:bg-amber-500 text-white border border-amber-300 shadow transition-colors'
-                    : 'w-full py-2 px-3 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400 shadow transition-colors';
-            }
+            const simBtnTxt = isOn ? tr('cage_sim_revert', '↩️ Revert to Original') : tr('cage_sim_apply', '✅ Apply Correction');
+            const simBtnCls = isOn
+                ? 'w-full py-2 px-3 rounded-lg text-xs font-extrabold bg-amber-600 hover:bg-amber-500 text-white border border-amber-300 shadow transition-colors'
+                : 'w-full py-2 px-3 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400 shadow transition-colors';
+
+            ['cage-sim-slider', 'cage-fl-sim-slider'].forEach(id => { const el = document.getElementById(id); if (el) el.value = state.simPct; });
+            ['cage-sim-val', 'cage-fl-sim-val'].forEach(id => { const el = document.getElementById(id); if (el) el.innerText = `${state.simPct}%`; });
+            ['cage-sim-toggle', 'cage-fl-sim-btn'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) { el.innerText = simBtnTxt; el.className = simBtnCls; }
+            });
+
+            const flTitle = document.getElementById('sp-cage-fl-title');
+            if (flTitle) flTitle.innerText = isEs ? `Caja ${state.approach} • ${state.level}` : `${state.approach} Cage • ${state.level}`;
+            const flLbl = document.getElementById('cage-fl-sim-lbl');
+            if (flLbl) flLbl.innerText = tr('cage_sim_lbl', isEs ? 'Nivel de Corrección:' : 'Applied Correction:');
+            const flAdd = document.getElementById('cage-fl-add');
+            if (flAdd) flAdd.innerText = isEs ? '+ Otra Caja' : '+ Add Cage';
 
             updateProjectionUI();
         }
@@ -1008,11 +1324,12 @@
             if (typeof activateTool === 'function') {
                 activateTool('cage', `${state.approach} Cage`, viewMode);
             }
+            closeOverlaySidebarIfOpen();
             refreshCageUI();
             if (typeof updateStatus === 'function') {
                 updateStatus(isEsLang()
-                    ? `🧱 Toca el espacio discal para colocar la caja ${state.approach} (${viewMode === 'ap' ? 'AP' : 'Lateral'}). Luego pulsa "✅ Aplicar Corrección".`
-                    : `🧱 Tap the disc space to place the ${state.approach} cage (${viewMode === 'ap' ? 'AP' : 'Lateral'}). Then click "✅ Apply Correction".`);
+                    ? `🧱 Toca el espacio discal para colocar la caja ${state.approach} (${viewMode === 'ap' ? 'AP' : 'Lateral'}).`
+                    : `🧱 Tap the disc space to place the ${state.approach} cage (${viewMode === 'ap' ? 'AP' : 'Lateral'}).`);
             }
         }
 
@@ -1021,7 +1338,6 @@
             if (now - lastPlaceTs < 250) return;
             lastPlaceTs = now;
 
-            // Si coloca una segunda caja estando "Aplicar" activo, convertir a coordenadas base
             const basePos = (cachedField && state.view !== 'ap') ? cachedField.invert(logX, logY) : { x: logX, y: logY };
             const defaultDir = (typeof gazeDirection !== 'undefined' && gazeDirection) ? gazeDirection : 1;
 
@@ -1043,15 +1359,19 @@
             };
 
             measurements.push(newCage);
+            if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
             state.selectedId = newCage.id;
             state.placing = false;
             if (typeof deactivateTool === 'function') deactivateTool();
             if (typeof draw === 'function') draw();
-            refreshCageUI();
+
+            // Abrir el panel flotante en pantalla automáticamente (funciona igual en PC, tablet y celular)
+            openFloatingCagePanel(true);
+
             if (typeof updateStatus === 'function') {
                 updateStatus(isEsLang()
-                    ? `✅ Caja ${newCage.approach} (${newCage.level}, ${newCage.angleDeg}°) colocada. Pulsa "✅ Aplicar Corrección" para actualizar la placa y las mediciones.`
-                    : `✅ ${newCage.approach} cage (${newCage.level}, ${newCage.angleDeg}°) placed. Click "✅ Apply Correction" to update X-ray and measurements.`);
+                    ? `✅ Caja ${newCage.approach} (${newCage.level}, ${newCage.angleDeg}°) colocada. Usa el panel en pantalla para aplicar la corrección en vivo.`
+                    : `✅ ${newCage.approach} cage (${newCage.level}, ${newCage.angleDeg}°) placed. Use the on-screen panel to apply live correction.`);
             }
         }
 
@@ -1081,6 +1401,8 @@
                         <button type="button" id="btn-cage-lat" class="tool-btn border border-amber-500/70 bg-amber-950/40 rounded px-2 py-1.5 text-[11px] text-amber-200 hover:bg-amber-700/60 font-bold" data-i18n="cage_btn_lat">🧱 Place Cage (Lateral)</button>
                         <button type="button" id="btn-cage-ap" class="tool-btn border border-orange-500/70 bg-orange-950/40 rounded px-2 py-1.5 text-[11px] text-orange-200 hover:bg-orange-700/60 font-bold" data-i18n="cage_btn_ap">🧱 Place Cage (AP)</button>
                     </div>
+
+                    <button type="button" id="btn-cage-float-panel" class="w-full border border-emerald-500 bg-emerald-700/25 hover:bg-emerald-600 text-emerald-200 hover:text-white rounded px-2 py-2 text-xs font-bold transition-colors shadow" data-i18n="cage_btn_panel">📐 Live Correction Panel (On Screen)</button>
 
                     <div class="flex items-center gap-1.5">
                         <button type="button" id="cage-mat-ti" data-i18n="cage_mat_ti" class="flex-1 py-1 rounded text-[10px] font-bold bg-sky-700 text-white border border-sky-400">3D Titanium</button>
@@ -1133,9 +1455,7 @@
 
                     <div class="bg-emerald-950/35 border border-emerald-700/60 rounded-lg p-2.5 space-y-2">
                         <span class="text-[10px] font-bold text-emerald-300 uppercase tracking-wide block" data-i18n="cage_proj_hdr">Segmental Correction (Live Angles)</span>
-
                         <button type="button" id="cage-sim-toggle">✅ Apply Correction</button>
-
                         <div class="space-y-1">
                             <div class="flex justify-between text-[10px]">
                                 <span class="text-gray-300" data-i18n="cage_sim_lbl">Applied Correction:</span>
@@ -1143,7 +1463,6 @@
                             </div>
                             <input type="range" id="cage-sim-slider" min="0" max="100" step="5" value="0" class="w-full accent-emerald-400 cursor-pointer">
                         </div>
-
                         <div id="cage-proj-body" class="text-[11px] text-gray-200 space-y-0.5 border-t border-emerald-800/60 pt-1.5"></div>
                         <div class="text-[9.5px] text-gray-400" data-i18n="cage_proj_note">Moves lumbar lines & recalculates angles without harsh cuts</div>
                     </div>
@@ -1157,82 +1476,30 @@
             });
             document.getElementById('btn-cage-lat').onclick = () => startOrStopCagePlacement('lateral');
             document.getElementById('btn-cage-ap').onclick  = () => startOrStopCagePlacement('ap');
+            document.getElementById('btn-cage-float-panel').onclick = () => openFloatingCagePanel(true);
 
-            document.getElementById('cage-mat-ti').onclick = () => {
-                state.material = 'titanium';
-                applyPropToSelected('material', 'titanium');
-                refreshCageUI();
-            };
-            document.getElementById('cage-mat-peek').onclick = () => {
-                state.material = 'peek';
-                applyPropToSelected('material', 'peek');
-                refreshCageUI();
-            };
-            document.getElementById('cage-flip-dir').onclick = () => {
-                const sel = getSelectedCage();
-                if (sel) {
-                    sel.dir = (sel.dir === -1) ? 1 : -1;
-                    state.dir = sel.dir;
-                    if (typeof draw === 'function') draw();
-                } else {
-                    state.dir = (state.dir === -1) ? 1 : -1;
-                }
-            };
+            document.getElementById('cage-mat-ti').onclick = () => { state.material = 'titanium'; applyPropToSelected('material', 'titanium'); refreshCageUI(); };
+            document.getElementById('cage-mat-peek').onclick = () => { state.material = 'peek'; applyPropToSelected('material', 'peek'); refreshCageUI(); };
+            document.getElementById('cage-flip-dir').onclick = flipSelectedCageDir;
 
-            document.getElementById('cage-level-sel').onchange = function() {
-                state.level = this.value;
-                applyPropToSelected('level', state.level);
-            };
-            document.getElementById('cage-h-slider').addEventListener('input', function() {
-                state.heightMm = Number(this.value) || 10;
-                document.getElementById('cage-h-val').innerText = `${state.heightMm} mm`;
-                applyPropToSelected('heightMm', state.heightMm);
-            });
-            document.getElementById('cage-w-slider').addEventListener('input', function() {
-                state.depthMm = Number(this.value) || 26;
-                document.getElementById('cage-w-val').innerText = `${state.depthMm} mm`;
-                applyPropToSelected('depthMm', state.depthMm);
-            });
+            document.getElementById('cage-level-sel').onchange = function() { state.level = this.value; applyPropToSelected('level', state.level); refreshCageUI(); };
+            document.getElementById('cage-h-slider').addEventListener('input', function() { state.heightMm = Number(this.value) || 10; applyPropToSelected('heightMm', state.heightMm); refreshCageUI(); });
+            document.getElementById('cage-w-slider').addEventListener('input', function() { state.depthMm = Number(this.value) || 26; applyPropToSelected('depthMm', state.depthMm); refreshCageUI(); });
             document.getElementById('cage-scale-slider').addEventListener('input', function() {
                 state.scaleMul = (Number(this.value) || 100) / 100;
-                document.getElementById('cage-scale-val').innerText = `${state.scaleMul.toFixed(2)}×`;
                 const sel = getSelectedCage();
-                if (sel) {
-                    sel.scaleMul = state.scaleMul;
-                    if (typeof draw === 'function') draw();
-                } else {
-                    getCages().forEach(c => { c.scaleMul = state.scaleMul; });
-                    if (typeof draw === 'function') draw();
-                }
-            });
-            document.getElementById('cage-rot-slider').addEventListener('input', function() {
-                state.rotDeg = Number(this.value) || 0;
-                document.getElementById('cage-rot-val').innerText = `${state.rotDeg}°`;
-                applyPropToSelected('rotDeg', state.rotDeg);
-            });
-            document.getElementById('cage-show-lbl').addEventListener('change', function() {
-                state.showLabels = !!this.checked;
-                if (typeof draw === 'function') draw();
-            });
-
-            document.getElementById('cage-sim-toggle').onclick = () => {
-                setSimPct(state.simPct > 0 ? 0 : 100);
-            };
-            document.getElementById('cage-sim-slider').addEventListener('input', function() {
-                setSimPct(Number(this.value) || 0);
-            });
-
-            document.getElementById('cage-del-one').onclick = () => {
-                const sel = getSelectedCage();
-                if (!sel) return;
-                measurements = measurements.filter(m => m.id !== sel.id);
-                if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
-                const rem = getCages();
-                state.selectedId = rem.length ? rem[rem.length - 1].id : null;
-                if (!getLateralActiveCages().length) state.simPct = 0;
+                if (sel) sel.scaleMul = state.scaleMul;
+                else getCages().forEach(c => { c.scaleMul = state.scaleMul; });
                 if (typeof draw === 'function') draw();
                 refreshCageUI();
-            };
+            });
+            document.getElementById('cage-rot-slider').addEventListener('input', function() { state.rotDeg = Number(this.value) || 0; applyPropToSelected('rotDeg', state.rotDeg); refreshCageUI(); });
+            document.getElementById('cage-show-lbl').addEventListener('change', function() { state.showLabels = !!this.checked; if (typeof draw === 'function') draw(); });
+
+            document.getElementById('cage-sim-toggle').onclick = () => setSimPct(state.simPct > 0 ? 0 : 100);
+            document.getElementById('cage-sim-slider').addEventListener('input', function() { setSimPct(Number(this.value) || 0); });
+
+            document.getElementById('cage-del-one').onclick = deleteSelectedCage;
             document.getElementById('cage-del-all').onclick = () => {
                 measurements = measurements.filter(m => m.type !== 'cage');
                 if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
@@ -1246,19 +1513,19 @@
         }
 
         // ====================================================================
-        // 7. ENGANCHES CON DRAW, RENDER EXPORT, STAGE SWITCH Y HIT-TEST
+        // 8. ENGANCHES CON DRAW, EXPORT, HIT-TEST Y ARRASTRE TÁCTIL DIRECTO
         // ====================================================================
         if (typeof draw === 'function') {
             const prevDraw = draw;
             draw = function() {
                 if (typeof bgImage !== 'undefined' && bgImage) {
-                    applyCageKinematics(measurements, bgImage.height);
+                    applyCageKinematics(measurements, getImgDims(bgImage).h);
                 }
                 prevDraw.apply(this, arguments);
                 if (typeof bgImage !== 'undefined' && bgImage) {
                     const sc = baseScale * zoomScale;
                     ctx.save(); ctx.translate(panX, panY); ctx.scale(sc, sc);
-                    drawAllCages(ctx, measurements, window.cmPerPx, sc, bgImage.height, cachedField);
+                    drawAllCages(ctx, measurements, window.cmPerPx, sc, getImgDims(bgImage).h, cachedField);
                     ctx.restore();
                     updateProjectionUI();
                 }
@@ -1279,7 +1546,7 @@
                 if (sData && sData.bgImage && sData.measurements) {
                     const fld = isLiveStageExport ? cachedField : null;
                     cCtx.save(); cCtx.translate(panXVal, panYVal); cCtx.scale(sc, sc);
-                    drawAllCages(cCtx, sData.measurements, sData.cmPerPx, sc, sData.bgImage.height, fld);
+                    drawAllCages(cCtx, sData.measurements, sData.cmPerPx, sc, getImgDims(sData.bgImage).h, fld);
                     cCtx.restore();
                 }
                 return res;
@@ -1314,43 +1581,52 @@
             };
         }
 
+        function hitTestCage(x, y, touchBoost) {
+            const sc = baseScale * zoomScale;
+            const cages = getCages();
+            const imgH = (typeof bgImage !== 'undefined' && bgImage) ? getImgDims(bgImage).h : 1200;
+            const handleR = (touchBoost ? 24 : 16) / sc;
+            const pad = (touchBoost ? 18 : 11) / sc;
+
+            for (let i = cages.length - 1; i >= 0; i--) {
+                const c = cages[i];
+                const pose = getCageVisualPose(c, cachedField);
+                if (c.id === state.selectedId) {
+                    const h = getCageHandleWorld(c, window.cmPerPx, sc, imgH, cachedField);
+                    if (Math.hypot(x - h.x, y - h.y) < handleR) {
+                        return { type: 'cageRot', item: c, offsetDx: 0, offsetDy: 0 };
+                    }
+                }
+                const wPx = mmToPx(c.depthMm || 26, window.cmPerPx, c.scaleMul || 1.0, imgH);
+                const hPx = mmToPx(c.heightMm || 10, window.cmPerPx, c.scaleMul || 1.0, imgH);
+                const rot = -(((c.rotDeg || 0) * Math.PI) / 180 + pose.psi);
+                const lx = (x - pose.x) * Math.cos(rot) - (y - pose.y) * Math.sin(rot);
+                const ly = (x - pose.x) * Math.sin(rot) + (y - pose.y) * Math.cos(rot);
+                if (Math.abs(lx) <= (wPx / 2 + pad) && Math.abs(ly) <= (hPx / 2 + pad)) {
+                    return { type: 'cageMove', item: c, offsetDx: pose.x - x, offsetDy: pose.y - y };
+                }
+            }
+            return null;
+        }
+
         if (typeof checkHit === 'function') {
             const prevHit = checkHit;
             checkHit = function(x, y) {
-                const sc = baseScale * zoomScale;
-                const cages = getCages();
-                const imgH = (typeof bgImage !== 'undefined' && bgImage) ? bgImage.height : 1200;
-                for (let i = cages.length - 1; i >= 0; i--) {
-                    const c = cages[i];
-                    const pose = getCageVisualPose(c, cachedField);
-                    if (c.id === state.selectedId) {
-                        const h = getCageHandleWorld(c, window.cmPerPx, sc, imgH, cachedField);
-                        if (Math.hypot(x - h.x, y - h.y) < 16 / sc) {
-                            return { type: 'cageRot', item: c };
-                        }
-                    }
-                    const wPx = mmToPx(c.depthMm || 26, window.cmPerPx, c.scaleMul || 1.0, imgH);
-                    const hPx = mmToPx(c.heightMm || 10, window.cmPerPx, c.scaleMul || 1.0, imgH);
-                    const rot = -(((c.rotDeg || 0) * Math.PI) / 180 + pose.psi);
-                    const lx = (x - pose.x) * Math.cos(rot) - (y - pose.y) * Math.sin(rot);
-                    const ly = (x - pose.x) * Math.sin(rot) + (y - pose.y) * Math.cos(rot);
-                    const pad = 10 / sc;
-                    if (Math.abs(lx) <= (wPx / 2 + pad) && Math.abs(ly) <= (hPx / 2 + pad)) {
-                        cageDragOffset = { dx: pose.x - x, dy: pose.y - y };
-                        loadStateFromCage(c);
-                        return { type: 'cageMove', item: c };
-                    }
+                const hit = hitTestCage(x, y, isTouchLike());
+                if (hit) {
+                    loadStateFromCage(hit.item);
+                    return { type: hit.type, item: hit.item };
                 }
                 return prevHit.apply(this, arguments);
             };
         }
 
-        function updateCageDrag(pos) {
-            if (!dragObj || !dragObj.item) return false;
-            if (dragObj.type === 'cageMove') {
-                const c = dragObj.item;
-                const targetVisX = pos.x + cageDragOffset.dx;
-                const targetVisY = pos.y + cageDragOffset.dy;
+        function applyCageDragPos(pos) {
+            if (!cageDragState || !cageDragState.item) return false;
+            const c = cageDragState.item;
+            if (cageDragState.type === 'cageMove') {
+                const targetVisX = pos.x + cageDragState.offsetDx;
+                const targetVisY = pos.y + cageDragState.offsetDy;
                 if (cachedField && c.view !== 'ap') {
                     const inv = cachedField.invert(targetVisX, targetVisY);
                     c.x = inv.x;
@@ -1362,8 +1638,7 @@
                 draw();
                 return true;
             }
-            if (dragObj.type === 'cageRot') {
-                const c = dragObj.item;
+            if (cageDragState.type === 'cageRot') {
                 const pose = getCageVisualPose(c, cachedField);
                 const dir = c.view === 'lateral' ? (c.dir || 1) : 1;
                 let dx = (pos.x - pose.x) * dir;
@@ -1386,13 +1661,34 @@
 
             canvas.addEventListener('mousedown', function(e) {
                 if (e.button !== 0 || !bgImage) return;
+                const pos = getLogicalPos(e);
                 if (state.placing && activeTool === 'cage') {
-                    const pos = getLogicalPos(e);
                     cageClickStart = { x: e.clientX, y: e.clientY, logX: pos.x, logY: pos.y };
+                    return;
+                }
+                if (!activeTool) {
+                    const hit = hitTestCage(pos.x, pos.y, false);
+                    if (hit) {
+                        cageDragState = hit;
+                        loadStateFromCage(hit.item);
+                        e.stopImmediatePropagation();
+                        e.preventDefault();
+                    }
                 }
             }, true);
 
-            canvas.addEventListener('mouseup', function(e) {
+            canvas.addEventListener('mousemove', function(e) {
+                if (!bgImage || !cageDragState || e.buttons !== 1) return;
+                e.stopImmediatePropagation();
+                e.preventDefault();
+                applyCageDragPos(getLogicalPos(e));
+            }, true);
+
+            window.addEventListener('mouseup', function(e) {
+                if (cageDragState) {
+                    cageDragState = null;
+                    return;
+                }
                 if (!cageClickStart) return;
                 const start = cageClickStart;
                 cageClickStart = null;
@@ -1402,37 +1698,44 @@
             }, true);
 
             canvas.addEventListener('touchstart', function(e) {
-                if (!bgImage || e.touches.length !== 1) return;
+                if (!bgImage || e.touches.length !== 1) { cageDragState = null; return; }
+                const t0 = e.touches[0];
+                const pos = getLogicalPos(t0);
                 if (state.placing && activeTool === 'cage') {
-                    const t0 = e.touches[0];
-                    const pos = getLogicalPos(t0);
                     cageClickStart = { x: t0.clientX, y: t0.clientY, logX: pos.x, logY: pos.y };
+                    return;
                 }
-            }, { passive: true });
+                if (!activeTool) {
+                    const hit = hitTestCage(pos.x, pos.y, true);
+                    if (hit) {
+                        cageDragState = hit;
+                        loadStateFromCage(hit.item);
+                        e.stopImmediatePropagation();
+                        e.preventDefault();
+                    }
+                }
+            }, { capture: true, passive: false });
 
-            canvas.addEventListener('touchend', function(e) {
+            canvas.addEventListener('touchmove', function(e) {
+                if (!bgImage || !cageDragState || e.touches.length !== 1) return;
+                e.stopImmediatePropagation();
+                e.preventDefault();
+                applyCageDragPos(getLogicalPos(e.touches[0]));
+            }, { capture: true, passive: false });
+
+            window.addEventListener('touchend', function(e) {
+                if (cageDragState) {
+                    cageDragState = null;
+                    return;
+                }
                 if (!cageClickStart) return;
                 const start = cageClickStart;
                 cageClickStart = null;
                 const t0 = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : null;
-                if (t0 && state.placing && activeTool === 'cage' && Math.hypot(t0.clientX - start.x, t0.clientY - start.y) < 14) {
+                if (t0 && state.placing && activeTool === 'cage' && Math.hypot(t0.clientX - start.x, t0.clientY - start.y) < 16) {
                     placeCageAt(start.logX, start.logY);
                 }
-            }, { passive: true });
-
-            canvas.addEventListener('mousemove', function(e) {
-                if (!bgImage || !dragObj || e.buttons !== 1) return;
-                if (dragObj.type === 'cageMove' || dragObj.type === 'cageRot') {
-                    updateCageDrag(getLogicalPos(e));
-                }
             }, true);
-
-            canvas.addEventListener('touchmove', function(e) {
-                if (!bgImage || !dragObj || e.touches.length !== 1) return;
-                if (dragObj.type === 'cageMove' || dragObj.type === 'cageRot') {
-                    updateCageDrag(getLogicalPos(e.touches[0]));
-                }
-            }, { passive: true });
         }
 
         if (typeof deactivateTool === 'function') {
@@ -1459,6 +1762,6 @@
             setLanguage(currentLang);
         }
     } catch (err) {
-        console.warn('Módulo cajas_intersomaticas V3:', err);
+        console.warn('Módulo cajas_intersomaticas V4:', err);
     }
 })();

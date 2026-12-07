@@ -1,18 +1,18 @@
 // ============================================================================
-// ACTUALIZACIÓN 3 V5 (implantes.js): TORNILLOS TRANSPEDICULARES + VBT / TETHERING
-// - Tornillos transpediculares realistas (tulipa, rosca, punta cónica, color y Ø)
-// - Barra metálica delgada y estética (Sagital y Coronal AP)
-// - NUEVO: Anclaje Anterior de Cuerpos Vertebrales (VBT / AVBT - Single & Dual Cord)
-//   * Vista AP: 1 o 2 tornillos bicorticales horizontales por cuerpo vertebral + grapa
-//   * Vista Lateral: 1 o 2 cabezales redondos vistos de frente por cuerpo vertebral
-//   * Cuerda de polietileno visible (planificación) o radiolúcida (como en Rx real)
-//   * Simulación de tensión de cuerda y corrección coronal de la curva (Cobb AP)
+// ACTUALIZACIÓN 3 V6 (implantes.js): TORNILLOS TRANSPEDICULARES + VBT / TETHERING
+// - NUEVO V6: Movimiento táctil y mouse 100% fluido de TODOS los tornillos (incluyendo
+//   VBT AP 1× y 2×, VBT Lateral, Sagitales y Coronales), incluso con tensión aplicada.
+//   * Arrastra la cabeza/cuerpo de cualquier tornillo (o cualquiera de los 2 cabezales en 2×)
+//     para moverlo libremente; arrastra la punta amarilla para cambiar longitud y ángulo.
+// - NUEVO V6: Panel flotante EN VIVO sobre la radiografía (#implants-box mejorado)
+//   con cierre automático del menú lateral en celular/tablet y controles rápidos VBT
+//   (1×/2×, Cuerda Sí/Rx, ⇄ lado, Terminar montaje y Tensión 0–100%).
+// - NUEVO V6: Clamping seguro de drawImage para Safari / iPadOS / tablets Android.
 // ============================================================================
 
 (function() {
     window.coronalCorrPct = 0;
 
-    // Paleta metálica quirúrgica anodizada
     const SCREW_PALETTE = {
         titanium: { nameEs: 'Titanio',  nameEn: 'Titanium', swatch: '#cbd5e1', dark: '#334155', mid: '#94a3b8', light: '#f8fafc', thread: '#e2e8f0', tulip: '#cbd5e1' },
         blue:     { nameEs: 'Azul',     nameEn: 'Blue',     swatch: '#38bdf8', dark: '#0c4a6e', mid: '#0284c7', light: '#bae6fd', thread: '#7dd3fc', tulip: '#38bdf8' },
@@ -28,10 +28,15 @@
         scope: 'all',          // 'all' | 'selected'
         showLabels: true,
         vbtCount: 2,           // 1 = 1 tornillo por cuerpo, 2 = doble tornillo (Dual-Cord)
-        showTetherCord: true,  // true = cuerda visible (planificación), false = radiolúcida (Rx real)
+        showTetherCord: true,  // true = cuerda visible, false = radiolúcida (Rx real)
+        panelCollapsed: false,
         selectedRodId: null,
         selectedIdx: -1
     };
+
+    let impDragState = null;   // { type: 'rodPoint'|'screwTip'|'rodText', item, index, offX, offY }
+    let impTapStart = null;
+    let lastRodTapTs = 0;
 
     if (typeof I18N !== 'undefined') {
         Object.assign(I18N.en, {
@@ -46,7 +51,7 @@
             vbt_lvl_lbl: "Per level:",
             vbt_cord_on: "Cord: ON",
             vbt_cord_off: "Cord: X-Ray",
-            btn_rod_panel: "📐 3. Coronal / VBT Correction (AP)",
+            btn_rod_panel: "📐 3. Live Panel (Coronal / VBT)",
             imp_style_hdr: "Screw Customization",
             imp_scope_all: "All",
             imp_scope_one: "Selected",
@@ -54,7 +59,7 @@
             imp_diam_lbl: "Diameter (mm):",
             imp_slen_lbl: "Length:",
             imp_lbl_toggle: "Show sizes",
-            imp_title: "Coronal / VBT Reduction & Tension (AP)",
+            imp_title: "Coronal / VBT Control & Tension (AP)",
             imp_len_lbl: "Rod / Tether Length:",
             imp_bend_lbl: "AP Alignment:",
             imp_cor_sec: "Coronal Reduction / VBT Cord Tension",
@@ -75,7 +80,7 @@
             vbt_lvl_lbl: "Por nivel:",
             vbt_cord_on: "Cuerda: Sí",
             vbt_cord_off: "Cuerda: Rx",
-            btn_rod_panel: "📐 3. Corrección Coronal / VBT (AP)",
+            btn_rod_panel: "📐 3. Panel en Vivo (Coronal / VBT)",
             imp_style_hdr: "Personalizar Tornillos",
             imp_scope_all: "Todos",
             imp_scope_one: "Individual",
@@ -83,7 +88,7 @@
             imp_diam_lbl: "Diámetro (mm):",
             imp_slen_lbl: "Longitud:",
             imp_lbl_toggle: "Mostrar medidas",
-            imp_title: "Reducción Coronal y Tensión VBT (AP)",
+            imp_title: "Control Coronal y Tensión VBT (AP)",
             imp_len_lbl: "Longitud Barra / Cuerda:",
             imp_bend_lbl: "Alineación AP:",
             imp_cor_sec: "Reducción Coronal / Tensión de Cuerda VBT",
@@ -92,6 +97,35 @@
             imp_gain_lbl: "Corrección / Desrotación Apical:",
             imp_bal_lbl: "Balance Coronal (C7-CSVL):"
         });
+    }
+
+    function isTouchLike() {
+        return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    }
+
+    function closeMobileSidebarSafe() {
+        if (typeof window._spCloseMobileDrawer === 'function') {
+            window._spCloseMobileDrawer();
+            return;
+        }
+        try {
+            if (window.innerWidth >= 1100) return;
+            const sidebar = document.querySelector('aside, #sidebar, #left-sidebar, #tools-sidebar, #tool-panel');
+            if (!sidebar) return;
+            const st = window.getComputedStyle(sidebar);
+            const r = sidebar.getBoundingClientRect();
+            const isOverlapping = (st.position === 'fixed' || st.position === 'absolute') &&
+                                  st.display !== 'none' && st.visibility !== 'hidden' &&
+                                  r.width > 120 && r.right > 60 && r.left >= -20;
+            if (!isOverlapping) return;
+            if (typeof window.closeSidebar === 'function') { window.closeSidebar(); return; }
+            const backdrop = document.querySelector('#sidebar-backdrop, #mobile-backdrop, .sidebar-backdrop, [id*="backdrop"]');
+            if (backdrop && window.getComputedStyle(backdrop).display !== 'none') { backdrop.click(); return; }
+            const headerBtns = Array.from(document.querySelectorAll('header button'));
+            const hamburger = headerBtns.find(b => /[☰≡]/.test((b.textContent || '').trim()));
+            if (hamburger) { hamburger.click(); return; }
+            if (typeof window.toggleSidebar === 'function') window.toggleSidebar();
+        } catch (e) {}
     }
 
     function isVbtAp(rod) { return !!(rod && rod.subType === 'vbt_ap'); }
@@ -206,7 +240,6 @@
     function applyVbtLevelCount(countVal) {
         screwStyleState.vbtCount = (countVal === 1) ? 1 : 2;
         const { rod, idx } = getActiveRodAndIndex();
-        // Si no estamos trazando activamente y hay un nivel VBT seleccionado en modo Individual, actualizar ese nivel
         if (activeTool !== 'rod' && rod && isVbt(rod) && idx >= 0) {
             ensureScrewProps(rod);
             if (screwStyleState.scope === 'selected') {
@@ -282,25 +315,38 @@
                 : 'px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-400 hover:text-white';
         }
 
-        const c1 = document.getElementById('imp-vbt-1x');
-        const c2 = document.getElementById('imp-vbt-2x');
-        if (c1 && c2) {
-            const is1 = screwStyleState.vbtCount === 1;
-            c1.className = is1
-                ? 'px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-600 text-white border border-cyan-400'
-                : 'px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700';
-            c2.className = !is1
-                ? 'px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-600 text-white border border-cyan-400'
-                : 'px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700';
-        }
+        // Sincronizar botones 1×/2× y Cuerda tanto en el panel 7B como en el panel flotante (#implants-box)
+        [['imp-vbt-1x', 'imp-vbt-2x'], ['imp-fl-vbt-1x', 'imp-fl-vbt-2x']].forEach(([id1, id2]) => {
+            const c1 = document.getElementById(id1);
+            const c2 = document.getElementById(id2);
+            if (c1 && c2) {
+                const is1 = screwStyleState.vbtCount === 1;
+                c1.className = is1
+                    ? 'px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-600 text-white border border-cyan-400'
+                    : 'px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700';
+                c2.className = !is1
+                    ? 'px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-600 text-white border border-cyan-400'
+                    : 'px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700';
+            }
+        });
 
-        const cordBtn = document.getElementById('imp-vbt-cord');
-        if (cordBtn) {
-            const on = screwStyleState.showTetherCord;
-            cordBtn.innerText = on ? t('vbt_cord_on') : t('vbt_cord_off');
-            cordBtn.className = on
-                ? 'px-2 py-0.5 rounded text-[10px] font-bold bg-teal-700/90 text-teal-100 border border-teal-400'
-                : 'px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-400 border border-gray-700';
+        ['imp-vbt-cord', 'imp-fl-vbt-cord'].forEach(cid => {
+            const cordBtn = document.getElementById(cid);
+            if (cordBtn) {
+                const on = screwStyleState.showTetherCord;
+                cordBtn.innerText = on ? t('vbt_cord_on') : t('vbt_cord_off');
+                cordBtn.className = on
+                    ? 'px-2 py-0.5 rounded text-[10px] font-bold bg-teal-700/90 text-teal-100 border border-teal-400'
+                    : 'px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-800 text-gray-400 border border-gray-700';
+            }
+        });
+
+        // Botón "Terminar Montaje" visible en el panel flotante mientras se está trazando un VBT o barra
+        const flFin = document.getElementById('imp-fl-finish');
+        if (flFin) {
+            const isPlacing = (activeTool === 'rod' && currentMeasurement && currentMeasurement.type === 'rod');
+            flFin.classList.toggle('hidden', !isPlacing);
+            flFin.innerText = t('btn_rod_end');
         }
 
         document.querySelectorAll('[data-screw-color]').forEach(btn => {
@@ -355,7 +401,6 @@
                 <button id="btn-rod-sag" onclick="startOrFinishRod('sagittal')" class="tool-btn w-full border border-indigo-600/60 bg-indigo-950/30 rounded px-2 py-2 text-xs text-indigo-300 hover:bg-indigo-900/50 font-bold flex justify-center items-center" data-i18n="btn_rod_sag">🔩 1. Sagittal Rod & Screws</button>
                 <button id="btn-rod-cor" onclick="startOrFinishRod('coronal')" class="tool-btn w-full border border-purple-600/60 bg-purple-950/30 rounded px-2 py-2 text-xs text-purple-300 hover:bg-purple-900/50 font-bold flex justify-center items-center" data-i18n="btn_rod_cor">🔩 2. Coronal Rods (AP - 2 Sides)</button>
 
-                <!-- Bloque VBT / Anterior Vertebral Body Tethering -->
                 <div class="bg-cyan-950/35 border border-cyan-700/60 rounded-lg p-2 space-y-1.5">
                     <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wide block" data-i18n="btn_vbt_hdr">Anterior Tethering (VBT / AVBT)</span>
                     <div class="grid grid-cols-2 gap-1.5">
@@ -375,7 +420,7 @@
                     </div>
                 </div>
 
-                <button onclick="showRodPanel()" class="w-full border border-purple-500 bg-purple-600/20 rounded px-2 py-2 text-xs font-bold text-purple-300 hover:bg-purple-600 hover:text-white transition-colors flex justify-center items-center shadow-lg" data-i18n="btn_rod_panel">📐 3. Coronal / VBT Correction (AP)</button>
+                <button onclick="showRodPanel()" class="w-full border border-purple-500 bg-purple-600/20 rounded px-2 py-2 text-xs font-bold text-purple-300 hover:bg-purple-600 hover:text-white transition-colors flex justify-center items-center shadow-lg" data-i18n="btn_rod_panel">📐 3. Live Panel (Coronal / VBT)</button>
 
                 <div class="bg-gray-950/80 border border-gray-800 rounded-lg p-2.5 space-y-2 mt-1">
                     <div class="flex justify-between items-center gap-1">
@@ -440,27 +485,42 @@
         refreshStyleControlsUI();
     }
 
-    // Panel flotante de Corrección Coronal / Tensión VBT (AP)
+    // Panel flotante en pantalla (#implants-box) con controles rápidos VBT + Coronal
     const mainContainer = document.getElementById('canvas-container');
     if (mainContainer) {
         const rodModal = document.createElement('div');
         rodModal.id = "implants-box";
-        rodModal.className = "hidden absolute top-20 left-1/4 bg-gray-900/95 border border-purple-500 rounded-lg p-4 shadow-2xl z-40 backdrop-blur-md cursor-move select-none w-[350px]";
+        rodModal.className = "hidden absolute top-14 right-2 sm:right-4 bg-gray-900/95 border border-purple-500 rounded-xl shadow-2xl z-40 backdrop-blur-md select-none overflow-hidden";
+        rodModal.style.width = window.innerWidth < 640 ? '275px' : '320px';
+        rodModal.style.maxWidth = '92vw';
         rodModal.innerHTML = `
-            <div class="flex justify-between items-center mb-2.5 border-b border-gray-700 pb-2 pointer-events-none">
-                <h3 class="text-purple-400 font-bold text-sm" data-i18n="imp_title">Coronal / VBT Reduction & Tension (AP)</h3>
-                <button onclick="document.getElementById('implants-box').classList.add('hidden')" class="text-gray-400 hover:text-white bg-gray-800 rounded px-2 py-0.5 text-xs pointer-events-auto" data-i18n="btn_close">&times; Close</button>
-            </div>
-            <div id="rod-modal-body" class="pointer-events-auto text-xs text-gray-300 space-y-3 cursor-default">
-                <div class="bg-gray-800/70 border border-gray-700 rounded p-2.5 space-y-1.5">
-                    <div class="flex justify-between items-center">
-                        <span class="text-[10px] text-purple-300 font-bold uppercase">AP / VBT Construct</span>
-                        <button onclick="clearAllRods()" class="text-[10px] bg-red-700/80 hover:bg-red-600 text-white px-2 py-0.5 rounded font-bold">🗑️ Clear All</button>
-                    </div>
-                    <div class="flex justify-between text-[11px]"><span class="text-gray-400" data-i18n="imp_len_lbl">Rod / Tether Length:</span><span id="imp-len-val" class="font-bold text-white">-</span></div>
-                    <div class="flex justify-between text-[11px]"><span class="text-gray-400" data-i18n="imp_bend_lbl">AP Alignment:</span><span id="imp-bend-val" class="font-bold text-purple-300">-</span></div>
+            <div id="rod-modal-hdr" class="flex justify-between items-center bg-gray-950 px-3 py-2 border-b border-gray-800 cursor-move">
+                <h3 class="text-purple-300 font-bold text-xs pointer-events-none" data-i18n="imp_title">Coronal / VBT Control & Tension (AP)</h3>
+                <div class="flex items-center gap-1">
+                    <button type="button" id="rod-modal-min" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-xs font-bold leading-none">−</button>
+                    <button type="button" onclick="document.getElementById('implants-box').classList.add('hidden')" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-xs font-bold leading-none">&times;</button>
                 </div>
-                <div class="bg-gray-800/70 border border-purple-700/60 rounded p-2.5 space-y-2">
+            </div>
+            <div id="rod-modal-body" class="p-3 text-xs text-gray-300 space-y-2.5 cursor-default max-h-[72vh] overflow-y-auto">
+                <button type="button" id="imp-fl-finish" class="hidden w-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-1.5 px-3 rounded-lg text-xs border border-emerald-400 shadow">✅ Terminar Montaje Actual</button>
+
+                <!-- Controles rápidos VBT sobre la placa (sin abrir el menú izquierdo) -->
+                <div class="bg-cyan-950/40 border border-cyan-700/60 rounded-lg p-2 space-y-1.5">
+                    <div class="flex items-center justify-between gap-1">
+                        <div class="flex items-center gap-1">
+                            <span class="text-[10px] text-cyan-300 font-bold">VBT:</span>
+                            <button type="button" id="imp-fl-vbt-1x">1×</button>
+                            <button type="button" id="imp-fl-vbt-2x">2×</button>
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <button type="button" id="imp-fl-vbt-cord">Cord: ON</button>
+                            <button type="button" id="imp-fl-vbt-flip" title="Voltear lado / Flip side" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700">⇄</button>
+                        </div>
+                    </div>
+                    <div class="text-[9.5px] text-cyan-200/80">💡 Arrastra cualquier cabeza para mover el tornillo; punta amarilla = largo.</div>
+                </div>
+
+                <div class="bg-gray-800/70 border border-purple-700/60 rounded-lg p-2.5 space-y-2">
                     <span class="text-[10px] text-purple-300 font-bold uppercase tracking-wider block" data-i18n="imp_cor_sec">Coronal Reduction / VBT Cord Tension</span>
                     <div>
                         <div class="flex justify-between mb-1"><span class="text-[11px] text-gray-300" data-i18n="imp_cor_pct">Tether Tension / Rod Translation:</span><span id="imp-cor-val" class="font-bold text-purple-300">0%</span></div>
@@ -472,22 +532,78 @@
                         <div class="flex justify-between items-center"><span class="text-gray-400" data-i18n="imp_bal_lbl">Coronal Balance (C7-CSVL):</span><span id="imp-bal-val" class="font-bold text-amber-300">-</span></div>
                     </div>
                 </div>
+
+                <div class="bg-gray-800/70 border border-gray-700 rounded-lg p-2 space-y-1">
+                    <div class="flex justify-between items-center">
+                        <span class="text-[10px] text-purple-300 font-bold uppercase">AP / VBT Construct</span>
+                        <button type="button" onclick="clearAllRods()" class="text-[10px] bg-red-700/80 hover:bg-red-600 text-white px-2 py-0.5 rounded font-bold">🗑️ Clear All</button>
+                    </div>
+                    <div class="flex justify-between text-[10.5px]"><span class="text-gray-400" data-i18n="imp_len_lbl">Rod / Tether Length:</span><span id="imp-len-val" class="font-bold text-white">-</span></div>
+                    <div class="flex justify-between text-[10.5px]"><span class="text-gray-400" data-i18n="imp_bend_lbl">AP Alignment:</span><span id="imp-bend-val" class="font-bold text-purple-300">-</span></div>
+                </div>
             </div>
         `;
         mainContainer.appendChild(rodModal);
-        if (typeof makeInteractivePanel === 'function') makeInteractivePanel(rodModal);
 
-        const bodyEl = document.getElementById('rod-modal-body');
-        const corSl = document.getElementById('imp-cor-slider');
-        ['mousedown', 'touchstart', 'pointerdown'].forEach(evt => {
-            bodyEl.addEventListener(evt, e => e.stopPropagation());
-            corSl.addEventListener(evt, e => e.stopPropagation());
+        // Arrastre táctil y mouse propio solo desde cabecera + aislamiento de eventos
+        ['mousedown', 'touchstart', 'pointerdown', 'wheel'].forEach(evt => {
+            rodModal.addEventListener(evt, e => e.stopPropagation(), { passive: evt === 'wheel' || evt === 'touchstart' });
         });
+
+        const hdr = document.getElementById('rod-modal-hdr');
+        let dragBox = null;
+        const startBoxDrag = (cx, cy) => {
+            const r = rodModal.getBoundingClientRect();
+            const pr = (rodModal.offsetParent || document.body).getBoundingClientRect();
+            rodModal.style.right = 'auto';
+            rodModal.style.left = `${r.left - pr.left}px`;
+            rodModal.style.top = `${r.top - pr.top}px`;
+            dragBox = { sx: cx, sy: cy, ox: r.left - pr.left, oy: r.top - pr.top };
+        };
+        const moveBoxDrag = (cx, cy) => {
+            if (!dragBox) return;
+            const pw = rodModal.offsetParent ? rodModal.offsetParent.clientWidth : window.innerWidth;
+            const ph = rodModal.offsetParent ? rodModal.offsetParent.clientHeight : window.innerHeight;
+            rodModal.style.left = `${Math.max(4, Math.min(pw - rodModal.offsetWidth - 4, dragBox.ox + (cx - dragBox.sx)))}px`;
+            rodModal.style.top = `${Math.max(4, Math.min(ph - 42, dragBox.oy + (cy - dragBox.sy)))}px`;
+        };
+        const endBoxDrag = () => { dragBox = null; };
+
+        hdr.addEventListener('mousedown', e => { if (e.target.tagName !== 'BUTTON') startBoxDrag(e.clientX, e.clientY); });
+        window.addEventListener('mousemove', e => { if (dragBox) moveBoxDrag(e.clientX, e.clientY); });
+        window.addEventListener('mouseup', endBoxDrag);
+
+        hdr.addEventListener('touchstart', e => { if (e.target.tagName !== 'BUTTON' && e.touches.length === 1) startBoxDrag(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+        window.addEventListener('touchmove', e => { if (dragBox && e.touches.length === 1) moveBoxDrag(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+        window.addEventListener('touchend', endBoxDrag);
+
+        document.getElementById('rod-modal-min').onclick = () => {
+            screwStyleState.panelCollapsed = !screwStyleState.panelCollapsed;
+            document.getElementById('rod-modal-body').classList.toggle('hidden', screwStyleState.panelCollapsed);
+            document.getElementById('rod-modal-min').innerText = screwStyleState.panelCollapsed ? '+' : '−';
+        };
+
+        document.getElementById('imp-fl-finish').onclick = () => {
+            if (activeTool === 'rod' && currentMeasurement && currentMeasurement.type === 'rod' && currentMeasurement.points.length >= 2) {
+                finishCurrentRodConstruct();
+            }
+        };
+        document.getElementById('imp-fl-vbt-1x').onclick = () => applyVbtLevelCount(1);
+        document.getElementById('imp-fl-vbt-2x').onclick = () => applyVbtLevelCount(2);
+        document.getElementById('imp-fl-vbt-cord').onclick = () => {
+            screwStyleState.showTetherCord = !screwStyleState.showTetherCord;
+            refreshStyleControlsUI();
+            if (typeof draw === 'function') draw();
+        };
+        document.getElementById('imp-fl-vbt-flip').onclick = flipActiveVbtDirection;
+
+        const corSl = document.getElementById('imp-cor-slider');
         corSl.addEventListener('input', function() {
             window.coronalCorrPct = Number(this.value) || 0;
             document.getElementById('imp-cor-val').innerText = `${window.coronalCorrPct}%`;
             draw();
         });
+        refreshStyleControlsUI();
     }
 
     // 1. GESTIÓN DE VECTORES DE TORNILLOS (SAGITALES Y VBT AP HORIZONTALES)
@@ -510,7 +626,7 @@
         const pNext = pts[Math.min(pts.length - 1, idx + 1)];
         let dx = pNext.x - pPrev.x;
         let dy = pNext.y - pPrev.y;
-        if (dy < 0) { dx = -dx; dy = -dy; } // Normalizar siempre hacia abajo
+        if (dy < 0) { dx = -dx; dy = -dy; }
         return Math.atan2(dy, dx);
     }
 
@@ -536,11 +652,10 @@
                 const imgMidX = (typeof bgImage !== 'undefined' && bgImage && bgImage.width) ? (bgImage.width / 2) : 400;
                 rod.vbtDir = (rod.points[0] && rod.points[0].x > imgMidX) ? -1 : 1;
             }
-            let defLenPx = stageCm ? (3.5 / stageCm) : 56; // ~35 mm cuerpo vertebral bicortical por defecto
+            let defLenPx = stageCm ? (3.5 / stageCm) : 56;
             for (let i = 0; i < rod.points.length; i++) {
                 if (!rod.screwVecs[i]) {
                     let tanAng = getLocalTangentAngle(rod.points, i);
-                    // Perpendicular a la curva de la columna, apuntando hacia el interior del cuerpo vertebral
                     let nx = -Math.sin(tanAng);
                     let ny = Math.cos(tanAng);
                     if (nx * rod.vbtDir < 0) { nx = -nx; ny = -ny; }
@@ -552,7 +667,6 @@
             return;
         }
 
-        // Tornillos transpediculares sagitales posteriores
         if (rod._lastGaze !== undefined && rod._lastGaze !== stageGaze) {
             rod.screwVecs.forEach(v => { if (v) v.dx = -v.dx; });
         }
@@ -640,8 +754,9 @@
         let alpha = (window.coronalCorrPct || 0) / 100;
         let corRods = measList.filter(m => m.type === 'rod' && isCoronalDeformable(m) && m.points && m.points.length >= 2);
 
-        let activeDragItem = (typeof dragObj !== 'undefined' && dragObj && dragObj.item) ? dragObj.item : null;
-        if (activeDragItem && activeDragItem.type === 'rod' && dragObj.type === 'point' && alpha === 0) {
+        // Si el usuario está arrastrando un tornillo desde index.html (o nuestro drag directo) con alpha = 0, sincronizar base
+        let activeDragItem = (impDragState && impDragState.item) || (typeof dragObj !== 'undefined' && dragObj && dragObj.item) || null;
+        if (activeDragItem && activeDragItem.type === 'rod' && alpha === 0) {
             activeDragItem._corBasePoints = activeDragItem.points.map(p => ({ x: p.x, y: p.y }));
             activeDragItem._basePoints = activeDragItem.points.map(p => ({ x: p.x, y: p.y }));
         }
@@ -651,16 +766,28 @@
                 r._corBasePoints = r.points.map(p => ({ x: p.x, y: p.y }));
             }
             if (alpha === 0) {
-                r.points = r._corBasePoints.map(p => ({ x: p.x, y: p.y }));
+                // Cuando alpha = 0, mantener las posiciones editadas por el usuario (sin reemplazar referencias)
+                if (r._wasCorDeformed) {
+                    for (let i = 0; i < r.points.length; i++) {
+                        r.points[i].x = r._corBasePoints[i].x;
+                        r.points[i].y = r._corBasePoints[i].y;
+                    }
+                    r._wasCorDeformed = false;
+                } else {
+                    r._corBasePoints = r.points.map(p => ({ x: p.x, y: p.y }));
+                }
                 return;
             }
+            r._wasCorDeformed = true;
             let sorted = r._corBasePoints.slice().sort((a, b) => a.y - b.y);
             let top = sorted[0], bot = sorted[sorted.length - 1], dy = (bot.y - top.y) || 1;
-            r.points = r._corBasePoints.map(bp => {
+            for (let i = 0; i < r._corBasePoints.length; i++) {
+                const bp = r._corBasePoints[i];
                 let t = Math.max(0, Math.min(1, (bp.y - top.y) / dy));
                 let straightX = top.x + (bot.x - top.x) * t;
-                return { x: bp.x + (straightX - bp.x) * alpha, y: bp.y };
-            });
+                r.points[i].x = bp.x + (straightX - bp.x) * alpha;
+                r.points[i].y = bp.y;
+            }
         });
 
         measList.forEach(m => {
@@ -688,16 +815,25 @@
 
     const prevDrawImage = CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage = function(img, x, y) {
-        if (arguments.length === 3 && x === 0 && y === 0 && img === bgImage && this === ctx && window.coronalCorrPct > 0) {
+        if ((arguments.length === 3 || arguments.length === 5) && x === 0 && y === 0 && img === bgImage && this === ctx && window.coronalCorrPct > 0) {
             let corRods = measurements.filter(m => m.type === 'rod' && isCoronalDeformable(m) && m.points && m.points.length >= 2);
             if (corRods.length > 0) {
-                let strips = 70, stripH = img.height / strips;
-                for (let i = 0; i < strips; i++) {
-                    let sy = i * stripH, midY = sy + stripH / 2;
-                    let dx = getCoronalShiftAtY(midY, measurements);
-                    prevDrawImage.call(this, img, 0, sy, img.width, stripH + 1.2, dx, sy, img.width, stripH + 1.2);
+                const iw = img.naturalWidth || img.width;
+                const ih = img.naturalHeight || img.height;
+                const dstW = (arguments.length === 5 && arguments[3] > 0) ? arguments[3] : (img.width || iw);
+                const dstH = (arguments.length === 5 && arguments[4] > 0) ? arguments[4] : (img.height || ih);
+                if (iw > 10 && ih > 10) {
+                    const scaleY = dstH / ih;
+                    let strips = 70, stripH = dstH / strips;
+                    for (let i = 0; i < strips; i++) {
+                        let sy = i * stripH, midY = sy + stripH / 2;
+                        let dx = getCoronalShiftAtY(midY, measurements);
+                        let srcY = Math.max(0, Math.min(ih - 1, sy / scaleY));
+                        let srcH = Math.max(1, Math.min(ih - srcY, (stripH + 1.2) / scaleY));
+                        prevDrawImage.call(this, img, 0, srcY, iw, srcH, dx, srcY * scaleY, dstW, srcH * scaleY);
+                    }
+                    return;
                 }
-                return;
             }
         }
         return prevDrawImage.apply(this, arguments);
@@ -727,7 +863,27 @@
         return w;
     }
 
-    // Dibuja un tornillo individual con tulipa, rosca, punta cónica y opción de grapa VBT
+    function getVbtDualAnchors(pt, tip, prop, stageCm, sc) {
+        const dx = tip.x - pt.x;
+        const dy = tip.y - pt.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const diamMm = Number(prop.diamMm) || 5.5;
+        const shaftW = computeScrewWidthPx(len, diamMm, stageCm, sc);
+        if (prop.count !== 2) return { p1: pt, tip1: tip, p2: null, tip2: null, shaftW, len };
+
+        const ux = dx / len, uy = dy / len;
+        let px = -uy, py = ux;
+        if (py < 0) { px = -px; py = -py; }
+        const offset = Math.max(shaftW * 0.92, 4.2 / sc);
+        return {
+            p1: { x: pt.x - px * offset, y: pt.y - py * offset },
+            tip1: { x: tip.x - px * offset, y: tip.y - py * offset },
+            p2: { x: pt.x + px * offset, y: pt.y + py * offset },
+            tip2: { x: tip.x + px * offset, y: tip.y + py * offset },
+            shaftW, len
+        };
+    }
+
     function drawSingleScrewBody(targetCtx, pt, tip, sc, stageCm, prop, isVbtStaple, isSelectedHighlight) {
         const dx = tip.x - pt.x;
         const dy = tip.y - pt.y;
@@ -776,7 +932,6 @@
         shaftGrad.addColorStop(0.75, pal.mid);
         shaftGrad.addColorStop(1.0, pal.dark);
 
-        // Vástago central + punta cónica
         targetCtx.beginPath();
         targetCtx.moveTo(tulipFront, -coreHalfW * 0.85);
         targetCtx.lineTo(neckEnd, -coreHalfW);
@@ -792,7 +947,6 @@
         targetCtx.lineWidth = Math.max(0.7 / sc, shaftW * 0.09);
         targetCtx.stroke();
 
-        // Rosca helicoidal
         const threadSpan = tipStart - neckEnd;
         const pitch = Math.max(shaftW * 0.44, 2.2 / sc);
         const count = Math.max(3, Math.floor(threadSpan / pitch));
@@ -836,7 +990,6 @@
             targetCtx.stroke();
         }
 
-        // Brillo especular sobre la punta cónica
         targetCtx.beginPath();
         targetCtx.moveTo(tipStart, -coreHalfW * 0.35);
         targetCtx.lineTo(len - shaftW * 0.12, 0);
@@ -844,7 +997,6 @@
         targetCtx.lineWidth = Math.max(0.7 / sc, shaftW * 0.11);
         targetCtx.stroke();
 
-        // Grapa cortical / arandela VBT de 2 puntas apoyada en la pared lateral del cuerpo vertebral
         if (isVbtStaple) {
             const stX = tulipFront * 0.85;
             const stH = tulipHalfH * 1.25;
@@ -861,7 +1013,6 @@
             targetCtx.stroke();
         }
 
-        // Cabeza Tulipa (silla en U donde asienta barra o cuerda)
         const tulipGrad = targetCtx.createLinearGradient(0, -tulipHalfH, 0, tulipHalfH);
         tulipGrad.addColorStop(0.0, pal.dark);
         tulipGrad.addColorStop(0.25, pal.tulip);
@@ -885,7 +1036,6 @@
         targetCtx.lineWidth = Math.max(0.9 / sc, shaftW * 0.11);
         targetCtx.stroke();
 
-        // Ranura prisionera
         targetCtx.beginPath();
         targetCtx.moveTo(-tulipBack * 0.52, -tulipHalfH * 0.82);
         targetCtx.lineTo(-tulipBack * 0.52, tulipHalfH * 0.82);
@@ -910,8 +1060,8 @@
         if (isLiveCanvas) {
             targetCtx.save();
             targetCtx.beginPath();
-            targetCtx.arc(tip.x, tip.y, 3.6 / sc, 0, 2 * Math.PI);
-            targetCtx.fillStyle = 'rgba(250, 204, 21, 0.88)';
+            targetCtx.arc(tip.x, tip.y, (isTouchLike() ? 4.8 : 3.8) / sc, 0, 2 * Math.PI);
+            targetCtx.fillStyle = 'rgba(250, 204, 21, 0.90)';
             targetCtx.fill();
             targetCtx.lineWidth = 1.1 / sc;
             targetCtx.strokeStyle = '#0f172a';
@@ -937,46 +1087,36 @@
         }
     }
 
-    // Dibuja un nivel VBT en vista AP (1 o 2 tornillos bicorticales atravesando el cuerpo vertebral)
     function drawRealisticVbtApLevel(targetCtx, pt, tip, sc, stageCm, prop, isSelected, isLiveCanvas) {
-        const dx = tip.x - pt.x;
-        const dy = tip.y - pt.y;
-        const len = Math.hypot(dx, dy);
-        if (len < 4) return { p1: pt, p2: null };
+        const anchors = getVbtDualAnchors(pt, tip, prop, stageCm, sc);
+        if (anchors.len < 4) return { p1: pt, p2: null };
 
         const diamMm = Number(prop.diamMm) || 5.5;
-        const shaftW = computeScrewWidthPx(len, diamMm, stageCm, sc);
         const isSelHi = (isLiveCanvas && isSelected && screwStyleState.scope === 'selected');
         const pal = getPalette(prop.colorKey);
         const count = (prop.count === 2) ? 2 : 1;
 
-        let p1 = pt, p2 = null;
-
         if (count === 1) {
             drawSingleScrewBody(targetCtx, pt, tip, sc, stageCm, prop, true, isSelHi);
         } else {
-            // Dos tornillos paralelos atravesando el cuerpo vertebral (Dual-Cord VBT)
-            const ux = dx / len, uy = dy / len;
-            // Vector perpendicular al vástago (en sentido craneocaudal)
-            let px = -uy, py = ux;
-            if (py < 0) { px = -px; py = -py; }
-            const offset = Math.max(shaftW * 0.92, 4.2 / sc);
-
-            const ptA = { x: pt.x - px * offset, y: pt.y - py * offset };
-            const tipA = { x: tip.x - px * offset, y: tip.y - py * offset };
-            const ptB = { x: pt.x + px * offset, y: pt.y + py * offset };
-            const tipB = { x: tip.x + px * offset, y: tip.y + py * offset };
-
-            drawSingleScrewBody(targetCtx, ptA, tipA, sc, stageCm, prop, true, isSelHi);
-            drawSingleScrewBody(targetCtx, ptB, tipB, sc, stageCm, prop, true, isSelHi);
-            p1 = ptA;
-            p2 = ptB;
+            drawSingleScrewBody(targetCtx, anchors.p1, anchors.tip1, sc, stageCm, prop, true, isSelHi);
+            drawSingleScrewBody(targetCtx, anchors.p2, anchors.tip2, sc, stageCm, prop, true, isSelHi);
         }
 
         if (isLiveCanvas) {
+            // Punto cian discreto en el cabezal para indicar que se puede agarrar y mover toda la unidad
             targetCtx.save();
             targetCtx.beginPath();
-            targetCtx.arc(tip.x, tip.y, 3.8 / sc, 0, 2 * Math.PI);
+            targetCtx.arc(pt.x, pt.y, (isTouchLike() ? 3.8 : 2.9) / sc, 0, 2 * Math.PI);
+            targetCtx.fillStyle = 'rgba(56, 189, 248, 0.92)';
+            targetCtx.fill();
+            targetCtx.lineWidth = 1.0 / sc;
+            targetCtx.strokeStyle = '#0f172a';
+            targetCtx.stroke();
+
+            // Tirador amarillo en la punta para largo y ángulo
+            targetCtx.beginPath();
+            targetCtx.arc(tip.x, tip.y, (isTouchLike() ? 4.8 : 3.8) / sc, 0, 2 * Math.PI);
             targetCtx.fillStyle = 'rgba(250, 204, 21, 0.92)';
             targetCtx.fill();
             targetCtx.lineWidth = 1.1 / sc;
@@ -988,7 +1128,7 @@
         if (screwStyleState.showLabels) {
             const prefix = count === 2 ? '2× ' : '1× ';
             const screwVal = stageCm
-                ? `${prefix}${diamMm}×${Math.round(len * stageCm * 10)}mm`
+                ? `${prefix}${diamMm}×${Math.round(anchors.len * stageCm * 10)}mm`
                 : `${prefix}Ø${diamMm}`;
             const dirX = tip.x >= pt.x ? 1 : -1;
             targetCtx.save();
@@ -1002,7 +1142,7 @@
             targetCtx.restore();
         }
 
-        return { p1, p2 };
+        return { p1: anchors.p1, p2: anchors.p2 };
     }
 
     function drawRealisticCoronalScrewHead(targetCtx, pt, sc, prop, isAlphaActive, isSelected, isLiveCanvas) {
@@ -1070,7 +1210,6 @@
         targetCtx.restore();
     }
 
-    // Dibuja la cuerda flexible de polietileno (PET Tether) para VBT
     function drawTetherCord(targetCtx, pts, sc, isSecondary, isTensioned) {
         if (!pts || pts.length < 2 || !screwStyleState.showTetherCord) return;
         const sp = getSpline(pts);
@@ -1079,7 +1218,6 @@
         targetCtx.lineCap = 'round';
         targetCtx.lineJoin = 'round';
 
-        // Sombra suave para contraste sobre hueso
         targetCtx.beginPath();
         targetCtx.moveTo(sp[0].x, sp[0].y);
         for (let i = 1; i < sp.length; i++) targetCtx.lineTo(sp[i].x, sp[i].y);
@@ -1088,7 +1226,6 @@
         targetCtx.setLineDash([5 / sc, 3.5 / sc]);
         targetCtx.stroke();
 
-        // Cuerda trenzada translúcida (blanco/cian si está en reposo, esmeralda al tensionar)
         targetCtx.strokeStyle = isTensioned
             ? (isSecondary ? 'rgba(110, 231, 183, 0.90)' : 'rgba(52, 211, 153, 0.95)')
             : (isSecondary ? 'rgba(165, 243, 252, 0.85)' : 'rgba(241, 245, 249, 0.92)');
@@ -1099,7 +1236,7 @@
         targetCtx.restore();
     }
 
-    // 4. DIBUJAR TODOS LOS MONTAGES (BARRAS POSTERIORES + VBT AP + VBT LATERAL)
+    // 4. DIBUJAR TODOS LOS MONTAJES
     function drawAllRods(targetCtx, measList, stageGaze, stageCm, sc) {
         if (!measList) return;
         const isLiveCanvas = (typeof ctx !== 'undefined' && targetCtx === ctx);
@@ -1112,9 +1249,6 @@
             let pts = rod.points.slice();
             if (!rod.closed && rod.tempPoint) pts.push(rod.tempPoint);
 
-            // ================================================================
-            // CASO A: VBT EN VISTA AP (Tornillos bicorticales horizontales + cuerda)
-            // ================================================================
             if (isVbtAp(rod)) {
                 ensureScrewVectors(rod, stageGaze, stageCm);
                 const cord1Pts = [];
@@ -1129,17 +1263,11 @@
                     if (anchors.p2) cord2Pts.push(anchors.p2);
                 });
 
-                if (!rod.closed && rod.tempPoint) {
-                    cord1Pts.push(rod.tempPoint);
-                }
+                if (!rod.closed && rod.tempPoint) cord1Pts.push(rod.tempPoint);
 
-                // Dibujar Cuerda 1 (conecta todos los niveles) y Cuerda 2 (niveles dobles)
                 drawTetherCord(targetCtx, cord1Pts, sc, false, alpha > 0);
-                if (cord2Pts.length >= 2) {
-                    drawTetherCord(targetCtx, cord2Pts, sc, true, alpha > 0);
-                }
+                if (cord2Pts.length >= 2) drawTetherCord(targetCtx, cord2Pts, sc, true, alpha > 0);
 
-                // Etiqueta resumen del montaje VBT AP
                 if (pts.length >= 2 && rod.textPos) {
                     const st = computeRodStats(rod, stageCm);
                     const totScrews = countConstructScrews(rod);
@@ -1160,31 +1288,24 @@
                 return;
             }
 
-            // ================================================================
-            // CASO B: VBT EN VISTA LATERAL (Cabezales redondos vistos de frente)
-            // ================================================================
             if (isVbtLat(rod)) {
                 const cord1Pts = [];
                 const cord2Pts = [];
 
                 rod.points.forEach((pt, idx) => {
                     const prop = getScrewProp(rod, idx);
-                    const isSel = (rod.id === screwStyleState.selectedRodId && idx === screwStyleState.selectedIdx);
                     const diamScale = (Number(prop.diamMm) || 5.5) / 5.5;
                     const rOut = (6.4 * Math.sqrt(diamScale)) / sc;
 
                     if (prop.count === 2) {
-                        // Dos cabezales dispuestos en sentido antero-posterior sobre el cuerpo vertebral
                         const tanAng = getLocalTangentAngle(rod.points, idx);
                         let nx = -Math.sin(tanAng), ny = Math.cos(tanAng);
                         if (nx < 0) { nx = -nx; ny = -ny; }
                         if (Math.abs(nx) < 0.25) { nx = 1; ny = 0; }
                         const mag = Math.hypot(nx, ny) || 1;
                         const sep = rOut * 1.28;
-                        const pAnt = { x: pt.x + (nx / mag) * sep, y: pt.y + (ny / mag) * sep };
-                        const pPost = { x: pt.x - (nx / mag) * sep, y: pt.y - (ny / mag) * sep };
-                        cord1Pts.push(pAnt);
-                        cord2Pts.push(pPost);
+                        cord1Pts.push({ x: pt.x + (nx / mag) * sep, y: pt.y + (ny / mag) * sep });
+                        cord2Pts.push({ x: pt.x - (nx / mag) * sep, y: pt.y - (ny / mag) * sep });
                     } else {
                         cord1Pts.push(pt);
                     }
@@ -1192,11 +1313,9 @@
 
                 if (!rod.closed && rod.tempPoint) cord1Pts.push(rod.tempPoint);
 
-                // Dibujar cuerdas detrás de los cabezales
                 drawTetherCord(targetCtx, cord1Pts, sc, false, false);
                 if (cord2Pts.length >= 2) drawTetherCord(targetCtx, cord2Pts, sc, true, false);
 
-                // Dibujar cabezales vistos de frente
                 let idxC1 = 0, idxC2 = 0;
                 rod.points.forEach((pt, idx) => {
                     const prop = getScrewProp(rod, idx);
@@ -1226,9 +1345,6 @@
                 return;
             }
 
-            // ================================================================
-            // CASO C: TORNILLOS TRANSPEDICULARES POSTERIORES + BARRA (SAG / AP)
-            // ================================================================
             let isCor = (rod.subType === 'coronal');
 
             if (!isCor) {
@@ -1277,7 +1393,6 @@
             targetCtx.restore();
         });
 
-        // Conectores transversos (cross-links) en barras posteriores AP bilaterales
         if (corRods.length >= 2) {
             let r1 = corRods[0].points.slice().sort((a, b) => a.y - b.y);
             let r2 = corRods[1].points.slice().sort((a, b) => a.y - b.y);
@@ -1316,17 +1431,18 @@
             showRodPanel();
             if (finishedMode === 'vbt_ap') {
                 updateStatus(currentLang === 'es'
-                    ? "✅ VBT AP listo. Usa el deslizador para tensar la cuerda o arrastra las puntas amarillas para ajustar cada tornillo."
-                    : "✅ VBT AP complete. Use the slider to tension the tether or drag yellow tips to size each vertebral body screw.");
+                    ? "✅ VBT AP listo. Arrastra la cabeza de cualquier tornillo para moverlo, la punta amarilla para el largo, o tensa la cuerda en el panel."
+                    : "✅ VBT AP complete. Drag any screw head to reposition, yellow tip for length, or tension the tether in the panel.");
             }
         } else if (finishedMode === 'vbt_lat') {
+            showRodPanel();
             updateStatus(currentLang === 'es'
-                ? "✅ VBT Lateral listo. Cambia a modo 'Individual' en 7B para alternar cualquier cuerpo entre 1× y 2× tornillos."
-                : "✅ VBT Lateral complete. Switch to 'Selected' in 7B to toggle any vertebral body between 1× and 2× screws.");
+                ? "✅ VBT Lateral listo. Arrastra cualquier cabezal para moverlo o cambia 1× / 2× en el panel."
+                : "✅ VBT Lateral complete. Drag any screw head to move it or toggle 1× / 2× in the panel.");
         } else {
             updateStatus(currentLang === 'es'
-                ? "✅ Tornillos y barra listos. Arrastra la punta amarilla para ajustar largo o cambia color/diámetro en el panel 7B."
-                : "✅ Screws & rod complete. Drag any yellow tip to adjust length or customize color/diameter in panel 7B.");
+                ? "✅ Tornillos y barra listos. Arrastra el pedículo para mover o la punta amarilla para ajustar largo."
+                : "✅ Screws & rod complete. Drag pedicle head to move or yellow tip to adjust length.");
         }
     }
 
@@ -1345,23 +1461,30 @@
         };
         activateTool('rod', titles[planeMode] || 'Sag Rod', planeMode);
         updateRodBtns(planeMode);
+        closeMobileSidebarSafe();
+
+        // En VBT mostrar de una vez el panel flotante en pantalla (compacto) para alternar 1×/2× y terminar sin reabrir menú
+        if (planeMode === 'vbt_ap' || planeMode === 'vbt_lat') {
+            showRodPanel();
+        }
+        refreshStyleControlsUI();
 
         if (planeMode === 'vbt_ap') {
             updateStatus(currentLang === 'es'
-                ? "🧵 VBT AP: Toca la pared convexa de cada cuerpo vertebral (puedes cambiar 1× / 2× entre niveles). Doble clic para cerrar."
-                : "🧵 VBT AP: Click the convex wall of each vertebral body (you can switch 1× / 2× between levels). Double-click to finish.");
+                ? "🧵 VBT AP: Toca la pared convexa de cada cuerpo vertebral (cambia 1× / 2× en el panel). Doble clic o pulsa 'Terminar' para cerrar."
+                : "🧵 VBT AP: Tap the convex wall of each vertebral body (switch 1× / 2× in the panel). Double-tap or press Finish.");
         } else if (planeMode === 'vbt_lat') {
             updateStatus(currentLang === 'es'
-                ? "🧵 VBT Lateral: Toca cada cuerpo vertebral para colocar 1× o 2× cabezales vistos de frente. Doble clic para cerrar."
-                : "🧵 VBT Lateral: Click each vertebral body to place 1× or 2× end-on screw heads. Double-click to finish.");
+                ? "🧵 VBT Lateral: Toca cada cuerpo vertebral para colocar 1× o 2× cabezales. Doble clic o pulsa 'Terminar' para cerrar."
+                : "🧵 VBT Lateral: Tap each vertebral body for 1× or 2× heads. Double-tap or press Finish.");
         } else if (planeMode === 'coronal') {
             updateStatus(currentLang === 'es'
-                ? "🔩 AP: Haz clic en cada pedículo de un lado. Doble clic en el último para cerrar."
-                : "🔩 AP: Click pedicles on one side. Double-click last screw to finish.");
+                ? "🔩 AP: Toca cada pedículo de un lado. Doble clic en el último para cerrar."
+                : "🔩 AP: Tap pedicles on one side. Double-tap last screw to finish.");
         } else {
             updateStatus(currentLang === 'es'
-                ? "🔩 Sagital: Haz clic en cada pedículo. Doble clic en el último para cerrar y luego ajusta longitud y color."
-                : "🔩 Sagittal: Click each pedicle. Double-click last screw to finish, then adjust length and color.");
+                ? "🔩 Sagital: Toca cada pedículo. Doble clic en el último para cerrar y luego ajusta longitud y color."
+                : "🔩 Sagittal: Tap each pedicle. Double-tap last screw to finish, then adjust length and color.");
         }
     };
 
@@ -1427,7 +1550,17 @@
         }
     };
 
-    window.showRodPanel = function() { populateRodPanel(); document.getElementById('implants-box').classList.remove('hidden'); };
+    window.showRodPanel = function() {
+        closeMobileSidebarSafe();
+        populateRodPanel();
+        screwStyleState.panelCollapsed = false;
+        const body = document.getElementById('rod-modal-body');
+        if (body) body.classList.remove('hidden');
+        const minBtn = document.getElementById('rod-modal-min');
+        if (minBtn) minBtn.innerText = '−';
+        document.getElementById('implants-box').classList.remove('hidden');
+        refreshStyleControlsUI();
+    };
 
     const prevDraw = draw;
     draw = function() {
@@ -1453,109 +1586,273 @@
         return res;
     };
 
-    // 5. SELECCIÓN Y ARRASTRE DE PUNTAS (SAGITAL Y VBT AP) Y CABEZALES
-    function selectScrewFromPointer(pos) {
-        if (!bgImage || activeTool === 'rod') return;
-        const sc = baseScale * zoomScale, r = 16 / sc;
-        for (let rod of measurements.filter(m => m.type === 'rod')) {
-            if (hasScrewShaft(rod)) {
-                for (let i = 0; i < rod.points.length; i++) {
-                    let tip = getScrewTipWorld(rod, i, measurements, gazeDirection, window.cmPerPx);
-                    if (Math.hypot(pos.x - tip.x, pos.y - tip.y) < r || Math.hypot(pos.x - rod.points[i].x, pos.y - rod.points[i].y) < r) {
-                        screwStyleState.selectedRodId = rod.id;
-                        screwStyleState.selectedIdx = i;
-                        const prop = getScrewProp(rod, i);
-                        screwStyleState.colorKey = prop.colorKey;
-                        screwStyleState.diamMm = prop.diamMm;
-                        if (isVbt(rod)) screwStyleState.vbtCount = prop.count;
-                        refreshStyleControlsUI();
-                        return;
+    // 5. HIT-TEST PRECISO Y GENEROSO EN TABLET/CELULAR PARA MOVER CABEZAS Y ESTIRAR PUNTAS
+    function distPointToSegment(px, py, ax, ay, bx, by) {
+        const dx = bx - ax, dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        if (l2 < 1e-6) return Math.hypot(px - ax, py - ay);
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+        return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    }
+
+    function hitTestRods(x, y, touchBoost) {
+        const sc = baseScale * zoomScale;
+        const rTip = (touchBoost ? 22 : 14) / sc;
+        const rHead = (touchBoost ? 26 : 16) / sc;
+        const rShaft = (touchBoost ? 16 : 10) / sc;
+        const rods = measurements.filter(m => m.type === 'rod' && m.points && m.points.length > 0);
+
+        for (let rIdx = rods.length - 1; rIdx >= 0; rIdx--) {
+            const rod = rods[rIdx];
+            ensureScrewProps(rod);
+
+            // 1. Etiqueta resumen de barra/VBT
+            if (rod.textPos && x >= rod.textPos.x - 10 / sc && x <= rod.textPos.x + 175 / sc && y >= rod.textPos.y - 10 / sc && y <= rod.textPos.y + 34 / sc) {
+                return { type: 'rodText', item: rod, index: -1, offX: rod.textPos.x - x, offY: rod.textPos.y - y };
+            }
+
+            // 2. Primero verificar CABEZAS / TULIPAS (en 2× VBT revisa AMBOS cabezales p1 y p2 + centro pt)
+            for (let i = 0; i < rod.points.length; i++) {
+                const pt = rod.points[i];
+                const prop = getScrewProp(rod, i);
+
+                if (Math.hypot(x - pt.x, y - pt.y) < rHead) {
+                    return { type: 'rodPoint', item: rod, index: i, offX: pt.x - x, offY: pt.y - y };
+                }
+
+                if (isVbtAp(rod) && prop.count === 2) {
+                    const tip = getScrewTipWorld(rod, i, measurements, gazeDirection, window.cmPerPx);
+                    const anc = getVbtDualAnchors(pt, tip, prop, window.cmPerPx, sc);
+                    if ((anc.p1 && Math.hypot(x - anc.p1.x, y - anc.p1.y) < rHead) ||
+                        (anc.p2 && Math.hypot(x - anc.p2.x, y - anc.p2.y) < rHead)) {
+                        return { type: 'rodPoint', item: rod, index: i, offX: pt.x - x, offY: pt.y - y };
                     }
                 }
-            } else {
+
+                if (isVbtLat(rod) && prop.count === 2) {
+                    const tanAng = getLocalTangentAngle(rod.points, i);
+                    let nx = -Math.sin(tanAng), ny = Math.cos(tanAng);
+                    if (nx < 0) { nx = -nx; ny = -ny; }
+                    if (Math.abs(nx) < 0.25) { nx = 1; ny = 0; }
+                    const mag = Math.hypot(nx, ny) || 1;
+                    const sep = (8.5 / sc);
+                    const pA = { x: pt.x + (nx / mag) * sep, y: pt.y + (ny / mag) * sep };
+                    const pB = { x: pt.x - (nx / mag) * sep, y: pt.y - (ny / mag) * sep };
+                    if (Math.hypot(x - pA.x, y - pA.y) < rHead || Math.hypot(x - pB.x, y - pB.y) < rHead) {
+                        return { type: 'rodPoint', item: rod, index: i, offX: pt.x - x, offY: pt.y - y };
+                    }
+                }
+            }
+
+            // 3. Punta amarilla (screwTip) para ajustar largo y angulación
+            if (hasScrewShaft(rod)) {
                 for (let i = 0; i < rod.points.length; i++) {
-                    if (Math.hypot(pos.x - rod.points[i].x, pos.y - rod.points[i].y) < r) {
-                        screwStyleState.selectedRodId = rod.id;
-                        screwStyleState.selectedIdx = i;
-                        const prop = getScrewProp(rod, i);
-                        screwStyleState.colorKey = prop.colorKey;
-                        screwStyleState.diamMm = prop.diamMm;
-                        if (isVbt(rod)) screwStyleState.vbtCount = prop.count;
-                        refreshStyleControlsUI();
-                        return;
+                    const tip = getScrewTipWorld(rod, i, measurements, gazeDirection, window.cmPerPx);
+                    if (Math.hypot(x - tip.x, y - tip.y) < rTip) {
+                        return { type: 'screwTip', item: rod, index: i, offX: 0, offY: 0 };
+                    }
+                }
+            }
+
+            // 4. Cuerpo/vástago del tornillo (si tocas en medio del tornillo VBT o sagital, lo mueves completo!)
+            if (hasScrewShaft(rod)) {
+                for (let i = 0; i < rod.points.length; i++) {
+                    const pt = rod.points[i];
+                    const tip = getScrewTipWorld(rod, i, measurements, gazeDirection, window.cmPerPx);
+                    const midEnd = { x: pt.x + (tip.x - pt.x) * 0.72, y: pt.y + (tip.y - pt.y) * 0.72 };
+                    if (distPointToSegment(x, y, pt.x, pt.y, midEnd.x, midEnd.y) < rShaft) {
+                        return { type: 'rodPoint', item: rod, index: i, offX: pt.x - x, offY: pt.y - y };
                     }
                 }
             }
         }
+        return null;
+    }
+
+    function selectScrew(rod, idx) {
+        if (!rod || idx < 0) return;
+        screwStyleState.selectedRodId = rod.id;
+        screwStyleState.selectedIdx = idx;
+        const prop = getScrewProp(rod, idx);
+        screwStyleState.colorKey = prop.colorKey;
+        screwStyleState.diamMm = prop.diamMm;
+        if (isVbt(rod)) screwStyleState.vbtCount = prop.count;
+        refreshStyleControlsUI();
     }
 
     const prevCheckHit = checkHit;
     checkHit = function(x, y) {
-        const sc = baseScale * zoomScale, r = 15 / sc;
-        for (let rod of measurements.filter(m => m.type === 'rod')) {
-            if (rod.textPos && x >= rod.textPos.x - 10 / sc && x <= rod.textPos.x + 170 / sc && y >= rod.textPos.y - 10 / sc && y <= rod.textPos.y + 35 / sc) {
-                return { type: 'text', item: rod };
-            }
-            if (hasScrewShaft(rod)) {
-                for (let i = 0; i < rod.points.length; i++) {
-                    let tip = getScrewTipWorld(rod, i, measurements, gazeDirection, window.cmPerPx);
-                    if (Math.hypot(x - tip.x, y - tip.y) < r) {
-                        return { type: 'screwTip', item: rod, index: i };
-                    }
-                }
-            }
-            for (let i = 0; i < rod.points.length; i++) {
-                if (Math.hypot(x - rod.points[i].x, y - rod.points[i].y) < r) {
-                    return { type: 'point', item: rod, index: i };
-                }
-            }
+        const hit = hitTestRods(x, y, isTouchLike());
+        if (hit) {
+            if (hit.index >= 0) selectScrew(hit.item, hit.index);
+            if (hit.type === 'rodText') return { type: 'text', item: hit.item };
+            if (hit.type === 'screwTip') return { type: 'screwTip', item: hit.item, index: hit.index };
+            return { type: 'point', item: hit.item, index: hit.index };
         }
         return prevCheckHit(x, y);
     };
 
-    function updateDraggedScrewTip(pos) {
-        if (!dragObj || dragObj.type !== 'screwTip') return false;
-        let rod = dragObj.item, idx = dragObj.index;
-        let pt = rod.points[idx];
-        let rot = 0;
-        if (isVbtAp(rod)) {
-            rot = getVbtCoronalDeltaRot(rod, idx);
-        } else {
-            let basePt = (rod._basePoints && rod._basePoints[idx]) ? rod._basePoints[idx] : pt;
-            rot = getOsteotomyRotAtBasePoint(basePt, measurements);
+    // Mover un punto/tornillo incluso si la tensión coronal/VBT está > 0%
+    function applyImpDrag(pos) {
+        if (!impDragState || !impDragState.item) return false;
+        const rod = impDragState.item;
+        const idx = impDragState.index;
+
+        if (impDragState.type === 'rodText') {
+            rod.textPos = { x: pos.x + impDragState.offX, y: pos.y + impDragState.offY };
+            draw();
+            return true;
         }
-        let vx = pos.x - pt.x, vy = pos.y - pt.y;
-        let c = Math.cos(-rot), s = Math.sin(-rot);
-        ensureScrewVectors(rod, gazeDirection, window.cmPerPx);
-        rod.screwVecs[idx] = { dx: vx * c - vy * s, dy: vx * s + vy * c };
-        screwStyleState.selectedRodId = rod.id;
-        screwStyleState.selectedIdx = idx;
-        refreshStyleControlsUI();
-        draw();
-        return true;
+
+        if (impDragState.type === 'screwTip') {
+            let pt = rod.points[idx];
+            let rot = 0;
+            if (isVbtAp(rod)) {
+                rot = getVbtCoronalDeltaRot(rod, idx);
+            } else {
+                let basePt = (rod._basePoints && rod._basePoints[idx]) ? rod._basePoints[idx] : pt;
+                rot = getOsteotomyRotAtBasePoint(basePt, measurements);
+            }
+            let vx = pos.x - pt.x, vy = pos.y - pt.y;
+            let c = Math.cos(-rot), s = Math.sin(-rot);
+            ensureScrewVectors(rod, gazeDirection, window.cmPerPx);
+            rod.screwVecs[idx] = { dx: vx * c - vy * s, dy: vx * s + vy * c };
+            selectScrew(rod, idx);
+            draw();
+            return true;
+        }
+
+        if (impDragState.type === 'rodPoint') {
+            const newX = pos.x + impDragState.offX;
+            const newY = pos.y + impDragState.offY;
+            const alpha = (window.coronalCorrPct || 0) / 100;
+
+            if (isCoronalDeformable(rod) && alpha > 0 && rod._corBasePoints && rod._corBasePoints[idx]) {
+                // Invertir desplazamiento coronal para que el tornillo se mueva exactamente a donde arrastra el dedo
+                const sorted = rod._corBasePoints.slice().sort((a, b) => a.y - b.y);
+                const top = sorted[0], bot = sorted[sorted.length - 1], dy = (bot.y - top.y) || 1;
+                const t = Math.max(0, Math.min(1, (newY - top.y) / dy));
+                const straightX = top.x + (bot.x - top.x) * t;
+                const baseX = (alpha < 0.96) ? ((newX - straightX * alpha) / (1 - alpha)) : newX;
+                rod._corBasePoints[idx] = { x: baseX, y: newY };
+                rod.points[idx].x = newX;
+                rod.points[idx].y = newY;
+            } else {
+                rod.points[idx].x = newX;
+                rod.points[idx].y = newY;
+                if (rod._corBasePoints && rod._corBasePoints[idx]) {
+                    rod._corBasePoints[idx] = { x: newX, y: newY };
+                }
+            }
+            if (rod._basePoints && rod._basePoints[idx]) {
+                rod._basePoints[idx] = { x: rod.points[idx].x, y: rod.points[idx].y };
+            }
+            selectScrew(rod, idx);
+            draw();
+            return true;
+        }
+        return false;
     }
 
+    function placeRodOrVbtPoint(logX, logY) {
+        const now = Date.now();
+        if (now - lastRodTapTs < 200) return;
+        lastRodTapTs = now;
+
+        let mode = activeSubType || 'sagittal';
+        if (!currentMeasurement || currentMeasurement.type !== 'rod') {
+            if (mode === 'sagittal') {
+                measurements = measurements.filter(m => !(m.type === 'rod' && (m.subType === 'sagittal' || !m.subType)));
+            }
+            let sameCnt = measurements.filter(m => m.type === 'rod' && m.subType === mode).length + 1;
+            let titleMap = {
+                sagittal: 'Sag Rod',
+                coronal: `AP Rod #${sameCnt}`,
+                vbt_ap: sameCnt > 1 ? `VBT AP #${sameCnt}` : 'VBT AP',
+                vbt_lat: sameCnt > 1 ? `VBT Lat #${sameCnt}` : 'VBT Lat'
+            };
+            const imgMidX = (bgImage && bgImage.width) ? (bgImage.width / 2) : 400;
+            const initVbtDir = (logX > imgMidX) ? -1 : 1;
+
+            currentMeasurement = {
+                id: Date.now(),
+                type: 'rod',
+                subType: mode,
+                title: titleMap[mode] || 'Sag Rod',
+                color: mode === 'coronal' ? '#c084fc' : (mode.startsWith('vbt') ? '#22d3ee' : '#cbd5e1'),
+                screwColorKey: screwStyleState.colorKey,
+                screwDiamMm: screwStyleState.diamMm,
+                vbtDefaultCount: screwStyleState.vbtCount,
+                vbtDir: initVbtDir,
+                screwProps: [{
+                    colorKey: screwStyleState.colorKey,
+                    diamMm: screwStyleState.diamMm,
+                    count: mode.startsWith('vbt') ? screwStyleState.vbtCount : 1
+                }],
+                fontSize: 13,
+                points: [{ x: logX, y: logY }],
+                screwVecs: [],
+                closed: false,
+                textPos: { x: logX + 22, y: logY - 20 }
+            };
+            measurements.push(currentMeasurement);
+            if (hasScrewShaft(currentMeasurement)) {
+                ensureScrewVectors(currentMeasurement, gazeDirection, window.cmPerPx);
+            }
+            screwStyleState.selectedRodId = currentMeasurement.id;
+            screwStyleState.selectedIdx = 0;
+        } else {
+            let last = currentMeasurement.points[currentMeasurement.points.length - 1];
+            const closeDist = (isTouchLike() ? 24 : 18) / (baseScale * zoomScale);
+            if (currentMeasurement.points.length >= 2 && Math.hypot(logX - last.x, logY - last.y) < closeDist) {
+                finishCurrentRodConstruct();
+                return;
+            } else {
+                currentMeasurement.points.push({ x: logX, y: logY });
+                ensureScrewProps(currentMeasurement);
+                currentMeasurement.screwProps[currentMeasurement.points.length - 1] = {
+                    colorKey: screwStyleState.colorKey,
+                    diamMm: screwStyleState.diamMm,
+                    count: isVbt(currentMeasurement) ? screwStyleState.vbtCount : 1
+                };
+                currentMeasurement._basePoints = currentMeasurement.points.map(p => ({ x: p.x, y: p.y }));
+                currentMeasurement._corBasePoints = currentMeasurement.points.map(p => ({ x: p.x, y: p.y }));
+                if (hasScrewShaft(currentMeasurement)) {
+                    ensureScrewVectors(currentMeasurement, gazeDirection, window.cmPerPx);
+                }
+                screwStyleState.selectedRodId = currentMeasurement.id;
+                screwStyleState.selectedIdx = currentMeasurement.points.length - 1;
+            }
+        }
+        refreshStyleControlsUI();
+        draw();
+    }
+
+    // 6. EVENTOS DE MOUSE Y TÁCTILES (CAPTURE + NON-PASSIVE PARA ARRASTRE PRECISO EN TABLET)
     canvas.addEventListener('mousedown', function(e) {
         if (e.button !== 0 || !bgImage) return;
         const pos = getLogicalPos(e);
         if (activeTool === 'rod') {
-            clickIntent = { tool: 'rod', subType: activeSubType, startX: e.clientX, startY: e.clientY, logX: pos.x, logY: pos.y };
-        } else {
-            selectScrewFromPointer(pos);
+            impTapStart = { x: e.clientX, y: e.clientY, logX: pos.x, logY: pos.y };
+            return;
+        }
+        if (!activeTool) {
+            const hit = hitTestRods(pos.x, pos.y, false);
+            if (hit) {
+                impDragState = hit;
+                if (hit.index >= 0) selectScrew(hit.item, hit.index);
+                e.stopImmediatePropagation();
+                e.preventDefault();
+            }
         }
     }, true);
 
-    canvas.addEventListener('touchstart', function(e) {
-        if (!bgImage || e.touches.length !== 1) return;
-        if (activeTool !== 'rod') {
-            selectScrewFromPointer(getLogicalPos(e.touches[0]));
-        }
-    }, { passive: true });
-
     canvas.addEventListener('mousemove', function(e) {
         if (!bgImage) return;
-        if (dragObj && dragObj.type === 'screwTip' && e.buttons === 1) {
-            updateDraggedScrewTip(getLogicalPos(e));
+        if (impDragState && e.buttons === 1) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+            applyImpDrag(getLogicalPos(e));
             return;
         }
         if (activeTool === 'rod' && currentMeasurement && currentMeasurement.type === 'rod') {
@@ -1564,84 +1861,65 @@
         }
     }, true);
 
-    canvas.addEventListener('touchmove', function(e) {
-        if (!bgImage || !dragObj || dragObj.type !== 'screwTip' || e.touches.length !== 1) return;
-        updateDraggedScrewTip(getLogicalPos(e.touches[0]));
-    }, { passive: true });
-
-    canvas.addEventListener('mouseup', function(e) {
-        if (!clickIntent || clickIntent.tool !== 'rod') return;
-        if (Math.hypot(e.clientX - clickIntent.startX, e.clientY - clickIntent.startY) < 10) {
-            let mode = activeSubType || 'sagittal';
-            if (!currentMeasurement || currentMeasurement.type !== 'rod') {
-                if (mode === 'sagittal') {
-                    measurements = measurements.filter(m => !(m.type === 'rod' && (m.subType === 'sagittal' || !m.subType)));
-                }
-                let sameCnt = measurements.filter(m => m.type === 'rod' && m.subType === mode).length + 1;
-                let titleMap = {
-                    sagittal: 'Sag Rod',
-                    coronal: `AP Rod #${sameCnt}`,
-                    vbt_ap: sameCnt > 1 ? `VBT AP #${sameCnt}` : 'VBT AP',
-                    vbt_lat: sameCnt > 1 ? `VBT Lat #${sameCnt}` : 'VBT Lat'
-                };
-                const imgMidX = (bgImage && bgImage.width) ? (bgImage.width / 2) : 400;
-                const initVbtDir = (clickIntent.logX > imgMidX) ? -1 : 1;
-
-                currentMeasurement = {
-                    id: Date.now(),
-                    type: 'rod',
-                    subType: mode,
-                    title: titleMap[mode] || 'Sag Rod',
-                    color: mode === 'coronal' ? '#c084fc' : (mode.startsWith('vbt') ? '#22d3ee' : '#cbd5e1'),
-                    screwColorKey: screwStyleState.colorKey,
-                    screwDiamMm: screwStyleState.diamMm,
-                    vbtDefaultCount: screwStyleState.vbtCount,
-                    vbtDir: initVbtDir,
-                    screwProps: [{
-                        colorKey: screwStyleState.colorKey,
-                        diamMm: screwStyleState.diamMm,
-                        count: mode.startsWith('vbt') ? screwStyleState.vbtCount : 1
-                    }],
-                    fontSize: 13,
-                    points: [{ x: clickIntent.logX, y: clickIntent.logY }],
-                    screwVecs: [],
-                    closed: false,
-                    textPos: { x: clickIntent.logX + 22, y: clickIntent.logY - 20 }
-                };
-                measurements.push(currentMeasurement);
-                if (hasScrewShaft(currentMeasurement)) {
-                    ensureScrewVectors(currentMeasurement, gazeDirection, window.cmPerPx);
-                }
-                screwStyleState.selectedRodId = currentMeasurement.id;
-                screwStyleState.selectedIdx = 0;
-            } else {
-                let last = currentMeasurement.points[currentMeasurement.points.length - 1];
-                if (currentMeasurement.points.length >= 2 && Math.hypot(clickIntent.logX - last.x, clickIntent.logY - last.y) < 18 / (baseScale * zoomScale)) {
-                    finishCurrentRodConstruct();
-                } else {
-                    currentMeasurement.points.push({ x: clickIntent.logX, y: clickIntent.logY });
-                    ensureScrewProps(currentMeasurement);
-                    currentMeasurement.screwProps[currentMeasurement.points.length - 1] = {
-                        colorKey: screwStyleState.colorKey,
-                        diamMm: screwStyleState.diamMm,
-                        count: isVbt(currentMeasurement) ? screwStyleState.vbtCount : 1
-                    };
-                    currentMeasurement._basePoints = currentMeasurement.points.map(p => ({ x: p.x, y: p.y }));
-                    currentMeasurement._corBasePoints = currentMeasurement.points.map(p => ({ x: p.x, y: p.y }));
-                    if (hasScrewShaft(currentMeasurement)) {
-                        ensureScrewVectors(currentMeasurement, gazeDirection, window.cmPerPx);
-                    }
-                    screwStyleState.selectedRodId = currentMeasurement.id;
-                    screwStyleState.selectedIdx = currentMeasurement.points.length - 1;
-                }
-            }
-            refreshStyleControlsUI();
+    window.addEventListener('mouseup', function(e) {
+        if (impDragState) {
+            impDragState = null;
+            return;
         }
-        clickIntent = null; draw();
+        if (!impTapStart) return;
+        const start = impTapStart;
+        impTapStart = null;
+        if (activeTool === 'rod' && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 12) {
+            placeRodOrVbtPoint(start.logX, start.logY);
+        }
+    }, true);
+
+    canvas.addEventListener('touchstart', function(e) {
+        if (!bgImage || e.touches.length !== 1) { impDragState = null; return; }
+        const t0 = e.touches[0];
+        const pos = getLogicalPos(t0);
+        if (activeTool === 'rod') {
+            impTapStart = { x: t0.clientX, y: t0.clientY, logX: pos.x, logY: pos.y };
+            return;
+        }
+        if (!activeTool) {
+            const hit = hitTestRods(pos.x, pos.y, true);
+            if (hit) {
+                impDragState = hit;
+                if (hit.index >= 0) selectScrew(hit.item, hit.index);
+                e.stopImmediatePropagation();
+                e.preventDefault();
+            }
+        }
+    }, { capture: true, passive: false });
+
+    canvas.addEventListener('touchmove', function(e) {
+        if (!bgImage || !impDragState || e.touches.length !== 1) return;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        applyImpDrag(getLogicalPos(e.touches[0]));
+    }, { capture: true, passive: false });
+
+    window.addEventListener('touchend', function(e) {
+        if (impDragState) {
+            impDragState = null;
+            return;
+        }
+        if (!impTapStart) return;
+        const start = impTapStart;
+        impTapStart = null;
+        const t0 = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : null;
+        if (t0 && activeTool === 'rod' && Math.hypot(t0.clientX - start.x, t0.clientY - start.y) < 16) {
+            placeRodOrVbtPoint(start.logX, start.logY);
+        }
     }, true);
 
     const prevDeact = deactivateTool;
-    deactivateTool = function() { prevDeact(); updateRodBtns(null); };
+    deactivateTool = function() {
+        prevDeact();
+        updateRodBtns(null);
+        refreshStyleControlsUI();
+    };
     if (typeof setLanguage === 'function') {
         const prevSetLangImp = setLanguage;
         setLanguage = function(lang) {
