@@ -1,9 +1,11 @@
 // ============================================================================
-// ACTUALIZACIÓN 4 V7 (reporte_pdf.js): REPORTE QUIRÚRGICO PDF PRO
-// - Separación estricta BASE (Pre-Op) vs LOGRADO (Post-Op medido)
+// ACTUALIZACIÓN 4 V8 (reporte_pdf.js): REPORTE QUIRÚRGICO PDF PRO
+// - Separación estricta BASE (Pre-Op) vs LOGRADO (Post-Op medido / Simulado)
 // - Semáforo clínico (#2) + Logo y Perfil del Cirujano (#8)
 // - Perfil Sagital Teórico (Roussouly) y GAP Score automático (#9)
-// - NUEVO V7: Conteo exacto de VBT (1x / 2x por nivel) + Plantillas rápidas de Plan Quirúrgico (#3)
+// - Plantillas rápidas de Plan Quirúrgico (#3) + Conteo exacto de VBT (1x / 2x)
+// - NUEVO V8: Integración automática de Cajas Intersomáticas (7C), simulación
+//   intersomática (Pre → Simulado) y resumen de Rotación Axial 2D (7D: Ápice y % Desrotación)
 // ============================================================================
 
 (function() {
@@ -131,6 +133,8 @@
             !el.id.startsWith('sw-') &&
             !el.id.startsWith('sl-') &&
             !el.id.startsWith('imp-') &&
+            !el.id.startsWith('cage-') &&
+            !el.id.startsWith('rot-') &&
             !el.id.startsWith('cc-') &&
             !el.id.startsWith('sp-') &&
             el.type !== 'file' && el.type !== 'range' && el.type !== 'checkbox' && el.type !== 'hidden'
@@ -347,11 +351,14 @@
         return { roussouly, gap: { score, label, bg, color }, missing: [] };
     }
 
-    // 3. CONTEO EXACTO DE INSTRUMENTACIÓN (TORNILLOS POSTERIORES + VBT 1x / 2x)
+    // 3. RESUMEN EXACTO DE INSTRUMENTACIÓN (TORNILLOS, VBT 1x/2x Y CAJAS INTERSOMÁTICAS)
     function summarizeInstrumentation(measList, isEs) {
-        const allRods = (Array.isArray(measList) ? measList : []).filter(m => m.type === 'rod' && m.points && m.points.length >= 2);
-        if (!allRods.length) {
-            return isEs ? 'Sin instrumentación trazada' : 'No instrumentation traced';
+        const list = Array.isArray(measList) ? measList : [];
+        const allRods = list.filter(m => m && m.type === 'rod' && m.points && m.points.length >= 2);
+        const cages = list.filter(m => m && m.type === 'cage');
+
+        if (!allRods.length && !cages.length) {
+            return isEs ? 'Sin instrumentación ni cajas trazadas' : 'No instrumentation or cages traced';
         }
 
         const postRods = allRods.filter(r => r.subType !== 'vbt_ap' && r.subType !== 'vbt_lat');
@@ -386,6 +393,14 @@
             );
         }
 
+        if (cages.length > 0) {
+            const cageListTxt = cages.map(c => {
+                const mat = c.material === 'peek' ? 'PEEK' : 'Ti-3D';
+                return `${c.approach || 'Cage'} ${c.level || ''} (${c.heightMm || 10}mm • ${c.angleDeg || 0}° ${mat})`.trim();
+            }).join(', ');
+            parts.push(`${isEs ? 'Cajas Intersomáticas' : 'Interbody Cages'} (${cages.length}): ${cageListTxt}`);
+        }
+
         if (window.coronalCorrPct > 0) {
             const corTag = vbtRods.length > 0
                 ? (isEs ? `Tensión VBT / Reducción AP: ${window.coronalCorrPct}%` : `VBT Tension / AP Correction: ${window.coronalCorrPct}%`)
@@ -396,7 +411,50 @@
         return parts.join(' • ');
     }
 
-    // 4. GESTIÓN DE LOGO PROPIO DEL CIRUJANO / CLÍNICA (#8)
+    // 4. RESUMEN DE ROTACIÓN AXIAL (2D • RAIMONDI / NASH-MOE) SI EXISTEN MEDICIONES
+    function buildAxialRotationSummaryHtml(isEs) {
+        if (typeof window.getAxialRotationSummary !== 'function') return '';
+        const preMap = window.getAxialRotationSummary('pre') || {};
+        const postMap = window.getAxialRotationSummary('post') || {};
+        const preLvls = Object.keys(preMap);
+        const postLvls = Object.keys(postMap);
+        if (!preLvls.length && !postLvls.length) return '';
+
+        const findApex = (mp) => {
+            let best = null;
+            Object.keys(mp).forEach(l => {
+                if (mp[l] && (!best || mp[l].degAbs > best.degAbs)) best = { level: l, ...mp[l] };
+            });
+            return best;
+        };
+
+        const aPre = findApex(preMap);
+        const aPost = findApex(postMap);
+        const fmtSign = (n) => (n > 0 ? `+${n}°` : `${n}°`);
+
+        const lines = [];
+        if (aPre) {
+            lines.push(`<strong>${isEs ? 'Ápice Pre-Op' : 'Pre-Op Apex'}:</strong> ${escapeHtml(aPre.level)} (${fmtSign(aPre.signedDeg)} • Nash-Moe ${escapeHtml(aPre.gradeRoman)}) [${preLvls.length} ${isEs ? 'niv.' : 'lvls'}]`);
+        }
+        if (aPost) {
+            lines.push(`<strong>${isEs ? 'Ápice Post-Op' : 'Post-Op Apex'}:</strong> ${escapeHtml(aPost.level)} (${fmtSign(aPost.signedDeg)} • Nash-Moe ${escapeHtml(aPost.gradeRoman)}) [${postLvls.length} ${isEs ? 'niv.' : 'lvls'}]`);
+        }
+        if (aPre && postMap[aPre.level]) {
+            const postAt = postMap[aPre.level];
+            const imp = aPre.degAbs - postAt.degAbs;
+            const pct = aPre.degAbs > 0 ? Math.round((imp / aPre.degAbs) * 100) : 0;
+            lines.push(`<strong>${isEs ? 'Desrotación Apical' : 'Apical Derotation'}:</strong> ${escapeHtml(aPre.level)} ${aPre.degAbs}° → ${postAt.degAbs}° (${pct}%)`);
+        }
+
+        return `
+            <div class="box-sec sp-keep-together">
+                <div class="box-title">${isEs ? 'Rotación Axial Vertebral (2D • Raimondi / Nash-Moe)' : 'Vertebral Axial Rotation (2D • Raimondi / Nash-Moe)'}</div>
+                <div>${lines.join(' &nbsp;|&nbsp; ')}</div>
+            </div>
+        `;
+    }
+
+    // 5. GESTIÓN DE LOGO PROPIO DEL CIRUJANO / CLÍNICA (#8)
     function refreshLogoPreview() {
         const prev = document.getElementById('pdf-logo-preview');
         const rmBtn = document.getElementById('pdf-logo-remove');
@@ -459,7 +517,7 @@
         });
     }
 
-    // 5. AGREGAR BOTÓN 📄 EN LA BARRA SUPERIOR Y DENTRO DEL MODAL DE GUARDADO
+    // 6. AGREGAR BOTÓN 📄 EN LA BARRA SUPERIOR Y DENTRO DEL MODAL DE GUARDADO
     function injectPdfButtons() {
         const existingTopBtn = document.getElementById('btn-top-pdf');
         if (existingTopBtn) {
@@ -492,7 +550,7 @@
         refreshTemplateButtons();
     }
 
-    // 6. MODAL DE CONFIGURACIÓN DEL REPORTE CLÍNICO
+    // 7. MODAL DE CONFIGURACIÓN DEL REPORTE CLÍNICO
     const mainContainer = document.getElementById('canvas-container') || document.body;
     const oldPdfModal = document.getElementById('pdf-report-modal');
     if (oldPdfModal) oldPdfModal.remove();
@@ -592,15 +650,15 @@
         document.getElementById('pdf-report-modal').classList.remove('hidden');
     };
 
-    // 7. CAPTURAR IMAGEN LIMPIA Y GENERAR REPORTE TAMAÑO CARTA
+    // 8. CAPTURAR IMAGEN LIMPIA Y GENERAR REPORTE TAMAÑO CARTA
     function captureStageDataURL(stKey) {
         let sData = (stKey === currentStage)
             ? { bgImage, measurements, gazeDirection, cmPerPx: window.cmPerPx, ostSimActive: window.ostSimActive }
             : stageData[stKey];
         if (!sData || !sData.bgImage) return null;
         const off = document.createElement('canvas');
-        off.width = sData.bgImage.width;
-        off.height = sData.bgImage.height;
+        off.width = sData.bgImage.naturalWidth || sData.bgImage.width;
+        off.height = sData.bgImage.naturalHeight || sData.bgImage.height;
         const oCtx = off.getContext('2d');
         renderStageOnContext(oCtx, sData, 0, 0, 1);
         return off.toDataURL('image/jpeg', 0.92);
@@ -628,7 +686,6 @@
         const isEs = (currentLang === 'es');
         const dateStr = new Date().toLocaleDateString(isEs ? 'es-DO' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 
-        // Detección real de radiografías y mediciones por fase (Pre-Op vs Post-Op)
         const hasPreImg  = (currentStage === 'pre'  && !!bgImage) || !!(stageData && stageData.pre  && stageData.pre.bgImage);
         const hasPostImg = (currentStage === 'post' && !!bgImage) || !!(stageData && stageData.post && stageData.post.bgImage);
 
@@ -639,12 +696,16 @@
             ? (Array.isArray(measurements) ? measurements : [])
             : ((stageData && stageData.post && Array.isArray(stageData.post.measurements)) ? stageData.post.measurements : []);
 
+        const isAnySimActive = !!((window.ostSimActive && window._preOstBaseResults) || (window.cageSimActive && window._preCageBaseResults));
+
         // BASE = únicamente mediciones Pre-Op
         let baseRes = {};
         if (hasPreImg) {
             if (currentStage === 'pre') {
                 if (window.ostSimActive && window._preOstBaseResults) {
                     baseRes = window._preOstBaseResults;
+                } else if (window.cageSimActive && window._preCageBaseResults) {
+                    baseRes = window._preCageBaseResults;
                 } else if (preMeas.length > 0 && window.currentResults && Object.keys(window.currentResults).length) {
                     baseRes = window.currentResults;
                 } else if (preMeas.length > 0 && stageData && stageData.pre && stageData.pre.results) {
@@ -655,7 +716,7 @@
             }
         }
 
-        // LOGRADO = únicamente mediciones Post-Op (vacío si solo hay Pre-Op)
+        // LOGRADO = únicamente mediciones Post-Op (o Simulado si hay osteotomía/caja aplicada sobre Pre-Op)
         let postRes = {};
         let achievedHeader = isEs ? 'Logrado' : 'Achieved';
         if (hasPostImg) {
@@ -668,7 +729,7 @@
             } else if (postMeas.length > 0 && stageData && stageData.post && stageData.post.results) {
                 postRes = stageData.post.results;
             }
-        } else if (window.ostSimActive && window._preOstBaseResults) {
+        } else if (isAnySimActive) {
             postRes = window.currentResults || {};
             achievedHeader = isEs ? 'Simulado' : 'Simulated';
         }
@@ -715,8 +776,9 @@
             ? `${osts.length} ${isEs ? 'corte(s)' : 'cut(s)'} (Σα = ${totalOstDeg}° | ${osts.map(o => `${o.title}: ${Math.round(computeOsteotomyGeometry(o, true).deg)}°`).join(', ')})`
             : (isEs ? 'Sin osteotomías registradas' : 'No osteotomies recorded');
 
-        const hasPostRods = postMeas.some(m => m.type === 'rod' && m.points && m.points.length >= 2);
-        const rodSummary = summarizeInstrumentation(hasPostRods ? postMeas : preMeas, isEs);
+        const hasPostConstruct = postMeas.some(m => (m.type === 'rod' && m.points && m.points.length >= 2) || m.type === 'cage');
+        const rodSummary = summarizeInstrumentation(hasPostConstruct ? postMeas : preMeas, isEs);
+        const rotSummaryHtml = buildAxialRotationSummaryHtml(isEs);
 
         const imgPre = captureStageDataURL('pre');
         const imgPost = captureStageDataURL('post');
@@ -725,7 +787,7 @@
         let stageLabel = currentStage.toUpperCase();
         if (hasPreImg && hasPostImg) {
             stageLabel = 'PRE + POST';
-        } else if (window.ostSimActive && !hasPostImg) {
+        } else if (isAnySimActive && !hasPostImg) {
             stageLabel = isEs ? 'Simulación Activa' : 'Simulation Active';
         } else if (hasPreImg) {
             stageLabel = 'PRE-OP';
@@ -761,7 +823,7 @@
             .legend-row { display: flex; gap: 10px; font-size: 9px; color: #475569; margin: -4px 0 8px 2px; flex-wrap: wrap; }
             .box-sec { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 9px; margin-bottom: 7px; background: #fff; break-inside: avoid; page-break-inside: avoid; }
             .box-title { font-weight: 700; font-size: 9.5px; text-transform: uppercase; color: #0284c7; margin-bottom: 4px; border-bottom: 1px solid #e2e8f0; padding-bottom: 2px; }
-            .sig-row { margin-top: 24px; display: flex; justify-content: space-between; align-items: flex-end; padding: 12px 40px 0 15px; break-inside: avoid; page-break-inside: avoid; }
+            .sig-row { margin-top: 22px; display: flex; justify-content: space-between; align-items: flex-end; padding: 12px 40px 0 15px; break-inside: avoid; page-break-inside: avoid; }
             .sig-line { width: 230px; border-top: 1.5px solid #0f172a; text-align: center; padding-top: 5px; font-weight: 700; }
             .no-print { text-align: center; padding: 10px; background: #0f172a; margin-bottom: 12px; border-radius: 6px; }
             .btn-p { background: #10b981; color: #fff; border: none; padding: 8px 18px; border-radius: 5px; font-weight: bold; cursor: pointer; font-size: 12px; }
@@ -822,17 +884,18 @@
                         <div style="margin-bottom:4px"><strong>${isEs ? 'Roussouly Teórico' : 'Theoretical Roussouly'}:</strong> ${escapeHtml(roussoulyText)}</div>
                         ${gapSummaryHtml}
                     </div>
+                    ${rotSummaryHtml}
                     <div class="box-sec sp-keep-together">
                         <div class="box-title">${isEs ? 'Osteotomías Planeadas (Schwab, 2014)' : 'Planned Osteotomies (Schwab, 2014)'}</div>
                         <div>${escapeHtml(ostSummary)}</div>
                     </div>
                     <div class="box-sec sp-keep-together">
-                        <div class="box-title">${isEs ? 'Instrumentación (Tornillos, Barras y VBT)' : 'Construct (Screws, Rods & VBT)'}</div>
+                        <div class="box-title">${isEs ? 'Instrumentación (Tornillos, Barras, VBT y Cajas)' : 'Construct (Screws, Rods, VBT & Cages)'}</div>
                         <div>${escapeHtml(rodSummary)}</div>
                     </div>
                     <div class="box-sec">
                         <div class="box-title">${isEs ? 'Plan Quirúrgico / Justificación Clínica (ARS)' : 'Surgical Plan & Clinical Notes'}</div>
-                        <div style="min-height:45px;white-space:pre-wrap">${escapeHtml(notes || (isEs ? 'Paciente con desbalance espinopélvico / deformidad vertebral tributario de corrección e instrumentación quirúrgica.' : 'Surgical candidate for spinopelvic realignment and instrumentation.'))}</div>
+                        <div style="min-height:42px;white-space:pre-wrap">${escapeHtml(notes || (isEs ? 'Paciente con desbalance espinopélvico / deformidad vertebral tributario de corrección e instrumentación quirúrgica.' : 'Surgical candidate for spinopelvic realignment and instrumentation.'))}</div>
                     </div>
                 </div>
             </div>
