@@ -1,11 +1,11 @@
 // ============================================================================
-// ACTUALIZACIÓN 3 V6 (implantes.js): TORNILLOS TRANSPEDICULARES + VBT / TETHERING
+// ACTUALIZACIÓN 3 V7 (implantes.js): TORNILLOS TRANSPEDICULARES + ASC-R
 // - NUEVO V6: Movimiento táctil y mouse 100% fluido de TODOS los tornillos (incluyendo
-//   VBT AP 1× y 2×, VBT Lateral, Sagitales y Coronales), incluso con tensión aplicada.
+//   ASC-R AP 1× y 2×, ASC-R Lateral, Sagitales y Coronales), incluso con tensión aplicada.
 //   * Arrastra la cabeza/cuerpo de cualquier tornillo (o cualquiera de los 2 cabezales en 2×)
 //     para moverlo libremente; arrastra la punta amarilla para cambiar longitud y ángulo.
 // - NUEVO V6: Panel flotante EN VIVO sobre la radiografía (#implants-box mejorado)
-//   con cierre automático del menú lateral en celular/tablet y controles rápidos VBT
+//   con cierre automático del menú lateral en celular/tablet y controles rápidos ASC-R
 //   (1×/2×, Cuerda Sí/Rx, ⇄ lado, Terminar montaje y Tensión 0–100%).
 // - NUEVO V6: Clamping seguro de drawImage para Safari / iPadOS / tablets Android.
 // ============================================================================
@@ -40,18 +40,18 @@
 
     if (typeof I18N !== 'undefined') {
         Object.assign(I18N.en, {
-            mod_7b_imp: "7B. Pedicle Screws, Rods & VBT",
-            imp_sub: "Pedicle Screws, Sleek Rods & Tethering (VBT)",
+            mod_7b_imp: "7B. Pedicle Screws, Rods & ASC-R",
+            imp_sub: "Pedicle Screws, Sleek Rods & ASC-R (Anterior Release)",
             btn_rod_sag: "🔩 1. Sagittal Rod & Screws",
             btn_rod_cor: "🔩 2. Coronal Rods (AP - 2 Sides)",
             btn_rod_end: "✅ Finish Current Construct",
-            btn_vbt_hdr: "Anterior Tethering (VBT / AVBT)",
-            btn_vbt_ap: "🧵 VBT AP (Body)",
-            btn_vbt_lat: "🧵 VBT Lat (Heads)",
+            btn_vbt_hdr: "ASC-R (Anterior Scoliosis Correction w/ Release)",
+            btn_vbt_ap: "🧵 ASC-R AP (Body)",
+            btn_vbt_lat: "🧵 ASC-R Lat (Heads)",
             vbt_lvl_lbl: "Per level:",
             vbt_cord_on: "Cord: ON",
             vbt_cord_off: "Cord: X-Ray",
-            btn_rod_panel: "📐 3. Live Panel (Coronal / VBT)",
+            btn_rod_panel: "📐 3. Live Panel (Coronal / ASC-R)",
             imp_style_hdr: "Screw Customization",
             imp_scope_all: "All",
             imp_scope_one: "Selected",
@@ -59,28 +59,28 @@
             imp_diam_lbl: "Diameter (mm):",
             imp_slen_lbl: "Length:",
             imp_lbl_toggle: "Show sizes",
-            imp_title: "Coronal / VBT Control & Tension (AP)",
-            imp_len_lbl: "Rod / Tether Length:",
+            imp_title: "Coronal / ASC-R Control & Tension (AP)",
+            imp_len_lbl: "Rod / ASC-R Cord Length:",
             imp_bend_lbl: "AP Alignment:",
-            imp_cor_sec: "Coronal Reduction / VBT Cord Tension",
-            imp_cor_pct: "Tether Tension / Rod Translation:",
+            imp_cor_sec: "Coronal Reduction / ASC-R Cord Tension",
+            imp_cor_pct: "ASC-R Tension / Rod Translation:",
             imp_cobb_lbl: "Coronal Cobb (Pre → Post):",
             imp_gain_lbl: "Correction / Apical Derotation:",
             imp_bal_lbl: "Coronal Balance (C7-CSVL):"
         });
         Object.assign(I18N.es, {
-            mod_7b_imp: "7B. Tornillos, Barras y VBT (Tethering)",
-            imp_sub: "Tornillos Realistas, Barras y VBT Anterior",
+            mod_7b_imp: "7B. Tornillos, Barras y ASC-R",
+            imp_sub: "Tornillos Realistas, Barras y ASC-R (Corrección Anterior)",
             btn_rod_sag: "🔩 1. Barra y Tornillos Sagitales",
             btn_rod_cor: "🔩 2. Barras Coronales (AP - 2 Lados)",
             btn_rod_end: "✅ Terminar Montaje Actual",
-            btn_vbt_hdr: "Tethering Anterior (VBT / AVBT)",
-            btn_vbt_ap: "🧵 VBT AP (Cuerpo)",
-            btn_vbt_lat: "🧵 VBT Lat (Cabezal)",
+            btn_vbt_hdr: "ASC-R (Corrección Anterior con Liberación)",
+            btn_vbt_ap: "🧵 ASC-R AP (Cuerpo)",
+            btn_vbt_lat: "🧵 ASC-R Lat (Cabezal)",
             vbt_lvl_lbl: "Por nivel:",
             vbt_cord_on: "Cuerda: Sí",
             vbt_cord_off: "Cuerda: Rx",
-            btn_rod_panel: "📐 3. Panel en Vivo (Coronal / VBT)",
+            btn_rod_panel: "📐 3. Panel en Vivo (Coronal / ASC-R)",
             imp_style_hdr: "Personalizar Tornillos",
             imp_scope_all: "Todos",
             imp_scope_one: "Individual",
@@ -88,10 +88,10 @@
             imp_diam_lbl: "Diámetro (mm):",
             imp_slen_lbl: "Longitud:",
             imp_lbl_toggle: "Mostrar medidas",
-            imp_title: "Control Coronal y Tensión VBT (AP)",
+            imp_title: "Control Coronal y Tensión ASC-R (AP)",
             imp_len_lbl: "Longitud Barra / Cuerda:",
             imp_bend_lbl: "Alineación AP:",
-            imp_cor_sec: "Reducción Coronal / Tensión de Cuerda VBT",
+            imp_cor_sec: "Reducción Coronal / Tensión de Cuerda ASC-R",
             imp_cor_pct: "Tensión Cuerda / Reducción a Barra:",
             imp_cobb_lbl: "Cobb Coronal (Base → Logrado):",
             imp_gain_lbl: "Corrección / Desrotación Apical:",
@@ -395,17 +395,17 @@
         const impCard = document.createElement('div');
         impCard.className = "border border-indigo-700 rounded-lg overflow-hidden";
         impCard.innerHTML = `
-            <div class="bg-indigo-900/40 px-3 py-2 text-sm font-semibold text-indigo-300" data-i18n="mod_7b_imp">7B. Pedicle Screws, Rods & VBT</div>
+            <div class="bg-indigo-900/40 px-3 py-2 text-sm font-semibold text-indigo-300" data-i18n="mod_7b_imp">7B. Pedicle Screws, Rods & ASC-R</div>
             <div class="p-3 bg-gray-900/50 space-y-2">
-                <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="imp_sub">Pedicle Screws, Sleek Rods & Tethering (VBT)</span>
+                <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="imp_sub">Pedicle Screws, Sleek Rods & ASC-R (Anterior Release)</span>
                 <button id="btn-rod-sag" onclick="startOrFinishRod('sagittal')" class="tool-btn w-full border border-indigo-600/60 bg-indigo-950/30 rounded px-2 py-2 text-xs text-indigo-300 hover:bg-indigo-900/50 font-bold flex justify-center items-center" data-i18n="btn_rod_sag">🔩 1. Sagittal Rod & Screws</button>
                 <button id="btn-rod-cor" onclick="startOrFinishRod('coronal')" class="tool-btn w-full border border-purple-600/60 bg-purple-950/30 rounded px-2 py-2 text-xs text-purple-300 hover:bg-purple-900/50 font-bold flex justify-center items-center" data-i18n="btn_rod_cor">🔩 2. Coronal Rods (AP - 2 Sides)</button>
 
                 <div class="bg-cyan-950/35 border border-cyan-700/60 rounded-lg p-2 space-y-1.5">
-                    <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wide block" data-i18n="btn_vbt_hdr">Anterior Tethering (VBT / AVBT)</span>
+                    <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wide block" data-i18n="btn_vbt_hdr">ASC-R (Anterior Scoliosis Correction w/ Release)</span>
                     <div class="grid grid-cols-2 gap-1.5">
-                        <button id="btn-vbt-ap" onclick="startOrFinishRod('vbt_ap')" class="tool-btn border border-cyan-500/70 bg-cyan-900/40 rounded px-1.5 py-1.5 text-[11px] text-cyan-200 hover:bg-cyan-700/60 font-bold flex justify-center items-center" data-i18n="btn_vbt_ap">🧵 VBT AP (Body)</button>
-                        <button id="btn-vbt-lat" onclick="startOrFinishRod('vbt_lat')" class="tool-btn border border-teal-500/70 bg-teal-900/40 rounded px-1.5 py-1.5 text-[11px] text-teal-200 hover:bg-teal-700/60 font-bold flex justify-center items-center" data-i18n="btn_vbt_lat">🧵 VBT Lat (Heads)</button>
+                        <button id="btn-vbt-ap" onclick="startOrFinishRod('vbt_ap')" class="tool-btn border border-cyan-500/70 bg-cyan-900/40 rounded px-1.5 py-1.5 text-[11px] text-cyan-200 hover:bg-cyan-700/60 font-bold flex justify-center items-center" data-i18n="btn_vbt_ap">🧵 ASC-R AP (Body)</button>
+                        <button id="btn-vbt-lat" onclick="startOrFinishRod('vbt_lat')" class="tool-btn border border-teal-500/70 bg-teal-900/40 rounded px-1.5 py-1.5 text-[11px] text-teal-200 hover:bg-teal-700/60 font-bold flex justify-center items-center" data-i18n="btn_vbt_lat">🧵 ASC-R Lat (Heads)</button>
                     </div>
                     <div class="flex items-center justify-between gap-1 pt-0.5">
                         <div class="flex items-center gap-1">
@@ -415,12 +415,12 @@
                         </div>
                         <div class="flex items-center gap-1">
                             <button type="button" id="imp-vbt-cord">Cord: ON</button>
-                            <button type="button" id="imp-vbt-flip" title="Flip VBT screw side / Voltear lado" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700">⇄</button>
+                            <button type="button" id="imp-vbt-flip" title="Flip ASC-R screw side / Voltear lado" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700">⇄</button>
                         </div>
                     </div>
                 </div>
 
-                <button onclick="showRodPanel()" class="w-full border border-purple-500 bg-purple-600/20 rounded px-2 py-2 text-xs font-bold text-purple-300 hover:bg-purple-600 hover:text-white transition-colors flex justify-center items-center shadow-lg" data-i18n="btn_rod_panel">📐 3. Live Panel (Coronal / VBT)</button>
+                <button onclick="showRodPanel()" class="w-full border border-purple-500 bg-purple-600/20 rounded px-2 py-2 text-xs font-bold text-purple-300 hover:bg-purple-600 hover:text-white transition-colors flex justify-center items-center shadow-lg" data-i18n="btn_rod_panel">📐 3. Live Panel (Coronal / ASC-R)</button>
 
                 <div class="bg-gray-950/80 border border-gray-800 rounded-lg p-2.5 space-y-2 mt-1">
                     <div class="flex justify-between items-center gap-1">
@@ -495,7 +495,7 @@
         rodModal.style.maxWidth = '92vw';
         rodModal.innerHTML = `
             <div id="rod-modal-hdr" class="flex justify-between items-center bg-gray-950 px-3 py-2 border-b border-gray-800 cursor-move">
-                <h3 class="text-purple-300 font-bold text-xs pointer-events-none" data-i18n="imp_title">Coronal / VBT Control & Tension (AP)</h3>
+                <h3 class="text-purple-300 font-bold text-xs pointer-events-none" data-i18n="imp_title">Coronal / ASC-R Control & Tension (AP)</h3>
                 <div class="flex items-center gap-1">
                     <button type="button" id="rod-modal-min" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-xs font-bold leading-none">−</button>
                     <button type="button" onclick="document.getElementById('implants-box').classList.add('hidden')" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-xs font-bold leading-none">&times;</button>
@@ -508,7 +508,7 @@
                 <div class="bg-cyan-950/40 border border-cyan-700/60 rounded-lg p-2 space-y-1.5">
                     <div class="flex items-center justify-between gap-1">
                         <div class="flex items-center gap-1">
-                            <span class="text-[10px] text-cyan-300 font-bold">VBT:</span>
+                            <span class="text-[10px] text-cyan-300 font-bold">ASC-R:</span>
                             <button type="button" id="imp-fl-vbt-1x">1×</button>
                             <button type="button" id="imp-fl-vbt-2x">2×</button>
                         </div>
@@ -521,9 +521,9 @@
                 </div>
 
                 <div class="bg-gray-800/70 border border-purple-700/60 rounded-lg p-2.5 space-y-2">
-                    <span class="text-[10px] text-purple-300 font-bold uppercase tracking-wider block" data-i18n="imp_cor_sec">Coronal Reduction / VBT Cord Tension</span>
+                    <span class="text-[10px] text-purple-300 font-bold uppercase tracking-wider block" data-i18n="imp_cor_sec">Coronal Reduction / ASC-R Cord Tension</span>
                     <div>
-                        <div class="flex justify-between mb-1"><span class="text-[11px] text-gray-300" data-i18n="imp_cor_pct">Tether Tension / Rod Translation:</span><span id="imp-cor-val" class="font-bold text-purple-300">0%</span></div>
+                        <div class="flex justify-between mb-1"><span class="text-[11px] text-gray-300" data-i18n="imp_cor_pct">ASC-R Tension / Rod Translation:</span><span id="imp-cor-val" class="font-bold text-purple-300">0%</span></div>
                         <input type="range" id="imp-cor-slider" min="0" max="100" value="0" class="w-full accent-purple-500 cursor-pointer">
                     </div>
                     <div class="space-y-1 pt-1.5 border-t border-gray-700 text-[11px]">
@@ -535,10 +535,10 @@
 
                 <div class="bg-gray-800/70 border border-gray-700 rounded-lg p-2 space-y-1">
                     <div class="flex justify-between items-center">
-                        <span class="text-[10px] text-purple-300 font-bold uppercase">AP / VBT Construct</span>
+                        <span class="text-[10px] text-purple-300 font-bold uppercase">AP / ASC-R Construct</span>
                         <button type="button" onclick="clearAllRods()" class="text-[10px] bg-red-700/80 hover:bg-red-600 text-white px-2 py-0.5 rounded font-bold">🗑️ Clear All</button>
                     </div>
-                    <div class="flex justify-between text-[10.5px]"><span class="text-gray-400" data-i18n="imp_len_lbl">Rod / Tether Length:</span><span id="imp-len-val" class="font-bold text-white">-</span></div>
+                    <div class="flex justify-between text-[10.5px]"><span class="text-gray-400" data-i18n="imp_len_lbl">Rod / ASC-R Cord Length:</span><span id="imp-len-val" class="font-bold text-white">-</span></div>
                     <div class="flex justify-between text-[10.5px]"><span class="text-gray-400" data-i18n="imp_bend_lbl">AP Alignment:</span><span id="imp-bend-val" class="font-bold text-purple-300">-</span></div>
                 </div>
             </div>
@@ -1280,7 +1280,8 @@
                         targetCtx.fillStyle = alpha > 0 ? '#34d399' : '#67e8f9';
                         targetCtx.shadowColor = 'rgba(0,0,0,0.9)';
                         targetCtx.shadowBlur = 4 / sc;
-                        targetCtx.fillText(`🧵 ${rod.title} (${totScrews} ${isEs ? 'torn.' : 'scr.'} | ${fmtInt(st.len)}${st.unit})`, rod.textPos.x, rod.textPos.y);
+                        const dispTitle = String(rod.title || 'ASC-R AP').replace(/^VBT\b/i, 'ASC-R');
+                        targetCtx.fillText(`🧵 ${dispTitle} (${totScrews} ${isEs ? 'torn.' : 'scr.'} | ${fmtInt(st.len)}${st.unit})`, rod.textPos.x, rod.textPos.y);
                         targetCtx.shadowBlur = 0;
                     }
                 }
@@ -1338,7 +1339,8 @@
                     targetCtx.fillStyle = '#5eead4';
                     targetCtx.shadowColor = 'rgba(0,0,0,0.9)';
                     targetCtx.shadowBlur = 4 / sc;
-                    targetCtx.fillText(`🧵 ${rod.title} (${totScrews} ${isEs ? 'torn.' : 'scr.'})`, rod.textPos.x, rod.textPos.y);
+                    const dispTitle = String(rod.title || 'ASC-R Lat').replace(/^VBT\b/i, 'ASC-R');
+                    targetCtx.fillText(`🧵 ${dispTitle} (${totScrews} ${isEs ? 'torn.' : 'scr.'})`, rod.textPos.x, rod.textPos.y);
                     targetCtx.shadowBlur = 0;
                 }
                 targetCtx.restore();
@@ -1431,14 +1433,14 @@
             showRodPanel();
             if (finishedMode === 'vbt_ap') {
                 updateStatus(currentLang === 'es'
-                    ? "✅ VBT AP listo. Arrastra la cabeza de cualquier tornillo para moverlo, la punta amarilla para el largo, o tensa la cuerda en el panel."
-                    : "✅ VBT AP complete. Drag any screw head to reposition, yellow tip for length, or tension the tether in the panel.");
+                    ? "✅ ASC-R AP listo. Arrastra la cabeza de cualquier tornillo para moverlo, la punta amarilla para el largo, o tensa la cuerda en el panel."
+                    : "✅ ASC-R AP complete. Drag any screw head to reposition, yellow tip for length, or tension the cord in the panel.");
             }
         } else if (finishedMode === 'vbt_lat') {
             showRodPanel();
             updateStatus(currentLang === 'es'
-                ? "✅ VBT Lateral listo. Arrastra cualquier cabezal para moverlo o cambia 1× / 2× en el panel."
-                : "✅ VBT Lateral complete. Drag any screw head to move it or toggle 1× / 2× in the panel.");
+                ? "✅ ASC-R Lateral listo. Arrastra cualquier cabezal para moverlo o cambia 1× / 2× en el panel."
+                : "✅ ASC-R Lateral complete. Drag any screw head to move it or toggle 1× / 2× in the panel.");
         } else {
             updateStatus(currentLang === 'es'
                 ? "✅ Tornillos y barra listos. Arrastra el pedículo para mover o la punta amarilla para ajustar largo."
@@ -1456,8 +1458,8 @@
         const titles = {
             sagittal: 'Sag Rod',
             coronal: 'AP Rod',
-            vbt_ap: 'VBT AP',
-            vbt_lat: 'VBT Lat'
+            vbt_ap: 'ASC-R AP',
+            vbt_lat: 'ASC-R Lat'
         };
         activateTool('rod', titles[planeMode] || 'Sag Rod', planeMode);
         updateRodBtns(planeMode);
@@ -1471,12 +1473,12 @@
 
         if (planeMode === 'vbt_ap') {
             updateStatus(currentLang === 'es'
-                ? "🧵 VBT AP: Toca la pared convexa de cada cuerpo vertebral (cambia 1× / 2× en el panel). Doble clic o pulsa 'Terminar' para cerrar."
-                : "🧵 VBT AP: Tap the convex wall of each vertebral body (switch 1× / 2× in the panel). Double-tap or press Finish.");
+                ? "🧵 ASC-R AP: Toca la pared convexa de cada cuerpo vertebral (cambia 1× / 2× en el panel). Doble clic o pulsa 'Terminar' para cerrar."
+                : "🧵 ASC-R AP: Tap the convex wall of each vertebral body (switch 1× / 2× in the panel). Double-tap or press Finish.");
         } else if (planeMode === 'vbt_lat') {
             updateStatus(currentLang === 'es'
-                ? "🧵 VBT Lateral: Toca cada cuerpo vertebral para colocar 1× o 2× cabezales. Doble clic o pulsa 'Terminar' para cerrar."
-                : "🧵 VBT Lateral: Tap each vertebral body for 1× or 2× heads. Double-tap or press Finish.");
+                ? "🧵 ASC-R Lateral: Toca cada cuerpo vertebral para colocar 1× o 2× cabezales. Doble clic o pulsa 'Terminar' para cerrar."
+                : "🧵 ASC-R Lateral: Tap each vertebral body for 1× or 2× heads. Double-tap or press Finish.");
         } else if (planeMode === 'coronal') {
             updateStatus(currentLang === 'es'
                 ? "🔩 AP: Toca cada pedículo de un lado. Doble clic en el último para cerrar."
@@ -1514,10 +1516,10 @@
     window.populateRodPanel = function() {
         let corRods = measurements.filter(m => m.type === 'rod' && isCoronalDeformable(m) && m.points && m.points.length >= 2);
         document.getElementById('imp-len-val').innerText = corRods.length
-            ? corRods.map(r => { let s = computeRodStats(r, window.cmPerPx); return `${r.title}: ${fmtInt(s.len)}${s.unit}`; }).join(' | ')
+            ? corRods.map(r => { let s = computeRodStats(r, window.cmPerPx); return `${String(r.title || '').replace(/^VBT\b/i, 'ASC-R')}: ${fmtInt(s.len)}${s.unit}`; }).join(' | ')
             : '-';
         document.getElementById('imp-bend-val').innerText = corRods.length
-            ? corRods.map(r => `${r.title}: ${computeRodStats(r, window.cmPerPx).bend}°`).join(' | ')
+            ? corRods.map(r => `${String(r.title || '').replace(/^VBT\b/i, 'ASC-R')}: ${computeRodStats(r, window.cmPerPx).bend}°`).join(' | ')
             : '-';
 
         let cobbMeas = measurements.find(m => m.type === 'cobb_coronal' && m.points && m.points.length === 4);
@@ -1768,8 +1770,8 @@
             let titleMap = {
                 sagittal: 'Sag Rod',
                 coronal: `AP Rod #${sameCnt}`,
-                vbt_ap: sameCnt > 1 ? `VBT AP #${sameCnt}` : 'VBT AP',
-                vbt_lat: sameCnt > 1 ? `VBT Lat #${sameCnt}` : 'VBT Lat'
+                vbt_ap: sameCnt > 1 ? `ASC-R AP #${sameCnt}` : 'ASC-R AP',
+                vbt_lat: sameCnt > 1 ? `ASC-R Lat #${sameCnt}` : 'ASC-R Lat'
             };
             const imgMidX = (bgImage && bgImage.width) ? (bgImage.width / 2) : 400;
             const initVbtDir = (logX > imgMidX) ? -1 : 1;

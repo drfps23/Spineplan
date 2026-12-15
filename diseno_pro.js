@@ -1,5 +1,5 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V1 (diseno_pro.js): INTERFAZ UNIFICADA Y FLUJO PRO
+// MÓDULO INDEPENDIENTE V2 (diseno_pro.js): INTERFAZ UNIFICADA Y FLUJO PRO
 // - Tema visual homologado (scrollbars delgados, sliders, tarjetas y botones táctiles)
 // - Menú lateral en Acordeones colapsables + Filtro rápido por proyección
 //   (Todo | Sagital | Coronal AP | Cervical) para eliminar fatiga de scroll
@@ -175,7 +175,8 @@
                 /* Paneles flotantes con aspecto uniforme */
                 #sp-cage-float-panel,
                 #implants-box,
-                #sp-rot-live-panel {
+                #sp-rot-live-panel,
+                #sp-cor-float-panel {
                     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65) !important;
                 }
 
@@ -226,13 +227,13 @@
                 return ['all', 'sag', 'cor', 'cerv'];
             }
             // Módulos conocidos inyectados
-            if (id === 'sp-rot-card' || /rotaci[oó]n|axial|nash|raimondi/.test(hdrTxt)) {
+            if (id === 'sp-rot-card' || id === 'sp-cor-card' || /rotaci[oó]n|axial|nash|raimondi|bending|balance\s*coronal|hombro|oblicuidad|c7-s1|t7-s1/.test(hdrTxt)) {
                 return ['all', 'cor'];
             }
             if (id === 'sp-cage-card' || /intersom|cage|alif|tlif|xlif/.test(hdrTxt)) {
                 return ['all', 'sag', 'cor', 'cerv'];
             }
-            if (/vbt|tether|tornillo|screw|barra|rod/.test(hdrTxt)) {
+            if (/asc-r|ascr|vbt|tether|tornillo|screw|barra|rod/.test(hdrTxt)) {
                 return ['all', 'sag', 'cor'];
             }
             if (/osteotom|schwab/.test(hdrTxt)) {
@@ -251,7 +252,7 @@
             // Heurística secundaria por contenido interno
             const tags = ['all'];
             if (/sagital|sagittal|l1-s1|l4-s1|t4-pa|l1-pa|sva|\bpi\b|\bpt\b|\bss\b|osteotom|roussouly|gap/.test(fullTxt)) tags.push('sag');
-            if (/coronal|csvl|vbt|cobb|nash|axial|ap\b/.test(fullTxt)) tags.push('cor');
+            if (/coronal|csvl|asc-r|ascr|vbt|cobb|nash|axial|bending|t1\s*tilt|clavic|oblicuidad|c7-s1|t7-s1|ap\b/.test(fullTxt)) tags.push('cor');
             if (/cervic|c2-c7|c2\s*tilt|csva|acdf/.test(fullTxt)) tags.push('cerv');
             if (tags.length === 1) return ['all', 'sag', 'cor', 'cerv'];
             return tags;
@@ -416,7 +417,8 @@
         const FLOATING_PANELS = [
             { id: 'sp-cage-float-panel', bodyId: 'sp-cage-fl-body', minBtnId: 'sp-cage-fl-min' },
             { id: 'implants-box',        bodyId: 'rod-modal-body',  minBtnId: 'rod-modal-min' },
-            { id: 'sp-rot-live-panel',   bodyId: 'sp-rot-live-body', minBtnId: 'sp-rot-live-min' }
+            { id: 'sp-rot-live-panel',   bodyId: 'sp-rot-live-body', minBtnId: 'sp-rot-live-min' },
+            { id: 'sp-cor-float-panel',  bodyId: 'sp-cor-fl-body',   minBtnId: 'sp-cor-fl-min' }
         ];
 
         function isPanelExpanded(spec) {

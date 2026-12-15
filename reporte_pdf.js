@@ -1,11 +1,11 @@
 // ============================================================================
-// ACTUALIZACIÓN 4 V8 (reporte_pdf.js): REPORTE QUIRÚRGICO PDF PRO
+// ACTUALIZACIÓN 4 V9 (reporte_pdf.js): REPORTE QUIRÚRGICO PDF PRO
 // - Separación estricta BASE (Pre-Op) vs LOGRADO (Post-Op medido / Simulado)
 // - Semáforo clínico (#2) + Logo y Perfil del Cirujano (#8)
 // - Perfil Sagital Teórico (Roussouly) y GAP Score automático (#9)
-// - Plantillas rápidas de Plan Quirúrgico (#3) + Conteo exacto de VBT (1x / 2x)
-// - NUEVO V8: Integración automática de Cajas Intersomáticas (7C), simulación
-//   intersomática (Pre → Simulado) y resumen de Rotación Axial 2D (7D: Ápice y % Desrotación)
+// - Plantillas rápidas de Plan Quirúrgico (#3) + Conteo exacto de ASC-R (1x / 2x)
+// - V8/V9: Cajas Intersomáticas (7C), Rotación Axial 2D (7D), Balance Coronal
+//   (C7-S1/T7-S1, T1 Tilt, Hombros, Pelvis) y Flexibilidad en Bending (7E) + siglas ASC-R
 // ============================================================================
 
 (function() {
@@ -50,10 +50,10 @@
         },
         {
             id: 'vbt',
-            lblEs: 'VBT / Tethering',
-            lblEn: 'VBT / Tethering',
-            es: 'Plan quirúrgico: Anclaje anterior de cuerpos vertebrales (VBT / AVBT) sin fusión mediante abordaje toracoscópico/mini-toracotomía lateral en la convexidad de la curva. Colocación de tornillos bicorticales con grapas corticales (montaje simple/doble cuerda de polietileno) y tensionado progresivo para corrección coronal preservando movilidad segmentaria.',
-            en: 'Surgical plan: Non-fusion Anterior Vertebral Body Tethering (AVBT) via lateral thoracoscopic/mini-thoracotomy approach on the curve convexity. Placement of bicortical vertebral body screws with cortical staples (single/dual polyethylene tether) and sequential tensioning for coronal correction while preserving motion.'
+            lblEs: 'ASC-R (Corrección Anterior)',
+            lblEn: 'ASC-R (Anterior Release)',
+            es: 'Plan quirúrgico: Corrección anterior de escoliosis con liberación (ASC-R / Anterior Scoliosis Correction with Release) mediante abordaje anterior en la convexidad de la curva. Liberación discal selectiva, colocación de tornillos bicorticales con grapas corticales (montaje simple/doble cuerda) y tensionado progresivo para corrección tridimensional preservando movilidad segmentaria.',
+            en: 'Surgical plan: Anterior Scoliosis Correction with Release (ASC-R) via anterior approach on the curve convexity. Selective disc release, bicortical vertebral body screws with cortical staples (single/dual cord construct), and progressive tensioning for three-dimensional correction while preserving motion.'
         },
         {
             id: 'degenerativo',
@@ -389,7 +389,7 @@
                 ? (isEs ? 'Doble Cuerda' : 'Dual-Cord')
                 : (isEs ? 'Cuerda Simple' : 'Single-Cord');
             parts.push(
-                `${isEs ? 'VBT Anterior' : 'Anterior VBT'} (${cordTag}): ${vbtLevels} ${isEs ? 'niveles' : 'levels'} | ${vbtScrews} ${isEs ? 'tornillos bicorticales' : 'bicortical screws'}`
+                `${isEs ? 'ASC-R Anterior' : 'Anterior ASC-R'} (${cordTag}): ${vbtLevels} ${isEs ? 'niveles' : 'levels'} | ${vbtScrews} ${isEs ? 'tornillos bicorticales' : 'bicortical screws'}`
             );
         }
 
@@ -403,7 +403,7 @@
 
         if (window.coronalCorrPct > 0) {
             const corTag = vbtRods.length > 0
-                ? (isEs ? `Tensión VBT / Reducción AP: ${window.coronalCorrPct}%` : `VBT Tension / AP Correction: ${window.coronalCorrPct}%`)
+                ? (isEs ? `Tensión ASC-R / Reducción AP: ${window.coronalCorrPct}%` : `ASC-R Tension / AP Correction: ${window.coronalCorrPct}%`)
                 : (isEs ? `Reducción AP: ${window.coronalCorrPct}%` : `AP Reduction: ${window.coronalCorrPct}%`);
             parts.push(corTag);
         }
@@ -450,6 +450,50 @@
             <div class="box-sec sp-keep-together">
                 <div class="box-title">${isEs ? 'Rotación Axial Vertebral (2D • Raimondi / Nash-Moe)' : 'Vertebral Axial Rotation (2D • Raimondi / Nash-Moe)'}</div>
                 <div>${lines.join(' &nbsp;|&nbsp; ')}</div>
+            </div>
+        `;
+    }
+
+
+    // 4B. RESUMEN DE BALANCE CORONAL (C7-S1/T7-S1, HOMBROS, PELVIS) Y FLEXIBILIDAD BENDING (7E)
+    function buildCoronalProSummaryHtml(isEs) {
+        if (typeof window.getCoronalProSummary !== 'function') return '';
+        const sum = window.getCoronalProSummary();
+        if (!sum) return '';
+
+        const balParts = [];
+        if (sum.plumb) {
+            balParts.push(`<strong>${escapeHtml(sum.plumb.label)}:</strong> ${escapeHtml(sum.plumb.text)}`);
+        }
+        if (sum.t1Tilt) {
+            balParts.push(`<strong>T1 Tilt:</strong> ${escapeHtml(sum.t1Tilt.text)}`);
+        }
+        if (sum.shoulder) {
+            balParts.push(`<strong>${isEs ? 'Hombros (CA)' : 'Shoulders (CA)'}:</strong> ${escapeHtml(sum.shoulder.text)}`);
+        }
+        if (sum.pelvic) {
+            balParts.push(`<strong>${isEs ? 'Oblicuidad Pélvica' : 'Pelvic Obliquity'}:</strong> ${escapeHtml(sum.pelvic.text)}`);
+        }
+
+        const bendParts = [];
+        if (Array.isArray(sum.bendings)) {
+            sum.bendings.forEach(b => {
+                if (b && b.standing > 0 && b.bending >= 0 && b.flexPct !== null) {
+                    bendParts.push(`<strong>${escapeHtml(isEs ? b.nameEs : b.nameEn)}:</strong> ${b.standing}° → ${b.bending}° (<strong>${b.flexPct}%</strong> ${escapeHtml(isEs ? b.catEs : b.catEn)})`);
+                }
+            });
+        }
+
+        if (!balParts.length && !bendParts.length) return '';
+
+        let inner = '';
+        if (balParts.length) inner += `<div>${balParts.join(' &nbsp;|&nbsp; ')}</div>`;
+        if (bendParts.length) inner += `<div style="margin-top:${balParts.length ? '4px' : '0'}"><strong>${isEs ? 'Flexibilidad (Bending)' : 'Bending Flexibility'}:</strong> ${bendParts.join(' &nbsp;•&nbsp; ')}</div>`;
+
+        return `
+            <div class="box-sec sp-keep-together">
+                <div class="box-title">${isEs ? 'Balance Coronal y Flexibilidad en Bending (AP)' : 'Coronal Balance & Bending Flexibility (AP)'}</div>
+                ${inner}
             </div>
         `;
     }
@@ -779,6 +823,7 @@
         const hasPostConstruct = postMeas.some(m => (m.type === 'rod' && m.points && m.points.length >= 2) || m.type === 'cage');
         const rodSummary = summarizeInstrumentation(hasPostConstruct ? postMeas : preMeas, isEs);
         const rotSummaryHtml = buildAxialRotationSummaryHtml(isEs);
+        const corSummaryHtml = buildCoronalProSummaryHtml(isEs);
 
         const imgPre = captureStageDataURL('pre');
         const imgPost = captureStageDataURL('post');
@@ -884,13 +929,14 @@
                         <div style="margin-bottom:4px"><strong>${isEs ? 'Roussouly Teórico' : 'Theoretical Roussouly'}:</strong> ${escapeHtml(roussoulyText)}</div>
                         ${gapSummaryHtml}
                     </div>
+                    ${corSummaryHtml}
                     ${rotSummaryHtml}
                     <div class="box-sec sp-keep-together">
                         <div class="box-title">${isEs ? 'Osteotomías Planeadas (Schwab, 2014)' : 'Planned Osteotomies (Schwab, 2014)'}</div>
                         <div>${escapeHtml(ostSummary)}</div>
                     </div>
                     <div class="box-sec sp-keep-together">
-                        <div class="box-title">${isEs ? 'Instrumentación (Tornillos, Barras, VBT y Cajas)' : 'Construct (Screws, Rods, VBT & Cages)'}</div>
+                        <div class="box-title">${isEs ? 'Instrumentación (Tornillos, Barras, ASC-R y Cajas)' : 'Construct (Screws, Rods, ASC-R & Cages)'}</div>
                         <div>${escapeHtml(rodSummary)}</div>
                     </div>
                     <div class="box-sec">
