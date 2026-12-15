@@ -1,5 +1,5 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V2 (diseno_pro.js): INTERFAZ UNIFICADA Y FLUJO PRO
+// MÓDULO INDEPENDIENTE V3 (diseno_pro.js): INTERFAZ UNIFICADA, COORDINADOR Y NORMALIZADOR ASC-R
 // - Tema visual homologado (scrollbars delgados, sliders, tarjetas y botones táctiles)
 // - Menú lateral en Acordeones colapsables + Filtro rápido por proyección
 //   (Todo | Sagital | Coronal AP | Cervical) para eliminar fatiga de scroll
@@ -176,7 +176,8 @@
                 #sp-cage-float-panel,
                 #implants-box,
                 #sp-rot-live-panel,
-                #sp-cor-float-panel {
+                #sp-cor-float-panel,
+                #sp-cerv-float-panel {
                     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65) !important;
                 }
 
@@ -239,7 +240,7 @@
             if (/osteotom|schwab/.test(hdrTxt)) {
                 return ['all', 'sag'];
             }
-            if (/cervic|c2|csva|c0-c2|t1 slope/.test(hdrTxt) && !/lumbar|l1-s1|p[eé]lvic|pelvic/.test(hdrTxt)) {
+            if (id === 'sp-cerv-card' || (/cervic|c2|csva|c0-c2|t1 slope|acdf/.test(hdrTxt) && !/lumbar|l1-s1|p[eé]lvic|pelvic/.test(hdrTxt))) {
                 return ['all', 'cerv'];
             }
             if (/coronal|escoliosis|scoliosis|cobb\s*cor|csvl/.test(hdrTxt) && !/sagital|sagittal/.test(hdrTxt)) {
@@ -288,6 +289,10 @@
 
             const cards = getAllAccordionCards(container);
             cards.forEach(card => {
+                if (card.dataset.spMergedHidden === '1') {
+                    card.style.display = 'none';
+                    return;
+                }
                 const tags = (card.dataset.spProjTags || 'all,sag,cor,cerv').split(',');
                 const visible = (state.filter === 'all') || tags.includes(state.filter);
                 card.style.display = visible ? '' : 'none';
@@ -418,7 +423,8 @@
             { id: 'sp-cage-float-panel', bodyId: 'sp-cage-fl-body', minBtnId: 'sp-cage-fl-min' },
             { id: 'implants-box',        bodyId: 'rod-modal-body',  minBtnId: 'rod-modal-min' },
             { id: 'sp-rot-live-panel',   bodyId: 'sp-rot-live-body', minBtnId: 'sp-rot-live-min' },
-            { id: 'sp-cor-float-panel',  bodyId: 'sp-cor-fl-body',   minBtnId: 'sp-cor-fl-min' }
+            { id: 'sp-cor-float-panel',  bodyId: 'sp-cor-fl-body',   minBtnId: 'sp-cor-fl-min' },
+            { id: 'sp-cerv-float-panel', bodyId: 'sp-cerv-fl-body',  minBtnId: 'sp-cerv-fl-min' }
         ];
 
         function isPanelExpanded(spec) {
@@ -575,16 +581,117 @@
             };
         }
 
+
+        // ====================================================================
+        // 5. NORMALIZADOR AUTOMÁTICO VBT -> ASC-R PARA CASA COMERCIAL
+        //    (Actualiza interfaz, presets, placeholders, WhatsApp y Orden PDF)
+        // ====================================================================
+        function replaceVbtWithAscr(str) {
+            if (!str || typeof str !== 'string') return str;
+            if (!/(?:vbt|tethering)/i.test(str)) return str;
+            return str
+                .replace(/Tethering\s+Anterior\s*\(\s*VBT\s*\/\s*AVBT\s*\)/gi, 'ASC-R (Corrección Anterior)')
+                .replace(/Anterior\s+Tethering\s*\(\s*VBT\s*\/\s*AVBT\s*\)/gi, 'ASC-R (Anterior Release)')
+                .replace(/\(\s*VBT\s*\/\s*AVBT\s*\)/gi, '(ASC-R)')
+                .replace(/VBT\s*\/\s*AVBT/gi, 'ASC-R')
+                .replace(/Tethering\s+Anterior/gi, 'ASC-R (Corrección Anterior)')
+                .replace(/Anterior\s+Tethering/gi, 'ASC-R (Anterior Release)')
+                .replace(/\bAVBT\b/g, 'ASC-R')
+                .replace(/\bVBT\b/g, 'ASC-R');
+        }
+
+        function sanitizeCommercialModalDom(root) {
+            if (!root) return;
+            try {
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+                let node;
+                while ((node = walker.nextNode())) {
+                    if (node.nodeValue && /(?:vbt|tethering)/i.test(node.nodeValue)) {
+                        const updated = replaceVbtWithAscr(node.nodeValue);
+                        if (updated !== node.nodeValue) node.nodeValue = updated;
+                    }
+                }
+                root.querySelectorAll('input, textarea').forEach(el => {
+                    if (el.placeholder && /(?:vbt|tethering)/i.test(el.placeholder)) {
+                        el.placeholder = replaceVbtWithAscr(el.placeholder);
+                    }
+                    if (el.value && /(?:vbt|tethering)/i.test(el.value)) {
+                        el.value = replaceVbtWithAscr(el.value);
+                    }
+                });
+            } catch (e) {}
+        }
+
+        function initCommercialAscrNormalizer() {
+            if (window.__spAscrCommercialPatched) return;
+            window.__spAscrCommercialPatched = true;
+
+            const runOnCommercialModals = () => {
+                const byId = document.getElementById('sp-commercial-modal');
+                if (byId) sanitizeCommercialModalDom(byId);
+                // También buscar cualquier modal abierto cuyo título sea Pedido Quirúrgico / Casa Comercial
+                document.querySelectorAll('div[class*="fixed"]').forEach(el => {
+                    if (!el || el.classList.contains('hidden')) return;
+                    const txt = (el.textContent || '').slice(0, 180);
+                    if (/Casa\s+Comercial|Pedido\s+Quir[uú]rgico|Implant\s+Order|Requisition/i.test(txt)) {
+                        sanitizeCommercialModalDom(el);
+                    }
+                });
+            };
+
+            const obs = new MutationObserver(() => runOnCommercialModals());
+            obs.observe(document.body, { childList: true, subtree: true });
+
+            document.addEventListener('click', (e) => {
+                if (e.target && e.target.closest && e.target.closest('#sp-commercial-modal, [id*="commercial"]')) {
+                    setTimeout(runOnCommercialModals, 30);
+                    setTimeout(runOnCommercialModals, 140);
+                }
+            }, true);
+
+            // Interceptar copia al portapapeles (WhatsApp) para garantizar ASC-R en el texto copiado
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                const origWriteText = navigator.clipboard.writeText.bind(navigator.clipboard);
+                navigator.clipboard.writeText = function(text) {
+                    return origWriteText(replaceVbtWithAscr(text));
+                };
+            }
+
+            // Interceptar generación de ventana imprimible PDF de Casa Comercial para garantizar ASC-R
+            const origWinOpen = window.open;
+            if (typeof origWinOpen === 'function') {
+                window.open = function() {
+                    const w = origWinOpen.apply(this, arguments);
+                    try {
+                        if (w && w.document && typeof w.document.write === 'function') {
+                            const origDocWrite = w.document.write.bind(w.document);
+                            w.document.write = function(html) {
+                                if (typeof html === 'string' && /(?:vbt|tethering)/i.test(html)) {
+                                    return origDocWrite(replaceVbtWithAscr(html));
+                                }
+                                return origDocWrite(html);
+                            };
+                        }
+                    } catch (e) {}
+                    return w;
+                };
+            }
+
+            runOnCommercialModals();
+        }
+
         function bootstrapDesign() {
             injectUnifiedThemeCSS();
             ensureSidebarFilterAndAccordions();
             initFloatingPanelCoordinator();
             updateCalibrationBadge();
+            initCommercialAscrNormalizer();
         }
 
         document.addEventListener('sp-lang-sync', () => {
             refreshFilterBarLabels();
             updateCalibrationBadge();
+            initCommercialAscrNormalizer();
         });
 
         window.addEventListener('load', () => {
