@@ -1,5 +1,5 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V4 (diseno_pro.js): INTERFAZ UNIFICADA, MÓVIL/TABLET FIX
+// MÓDULO INDEPENDIENTE V5 (diseno_pro.js): INTERFAZ UNIFICADA, NUMERACIÓN SECUENCIAL Y MÓVIL/TABLET FIX
 // - FIX MÓVIL/TABLET: Blinda el botón/label verde de subir foto (#imageLoader)
 //   y TODOS los botones/iconos de la barra superior con flex-shrink: 0 para que
 //   nunca se aplasten en celulares ni tablets
@@ -161,12 +161,12 @@
                     display: inline-flex;
                     align-items: center;
                     justify-content: center;
-                    width: 18px;
-                    height: 18px;
-                    border-radius: 5px;
-                    background: rgba(15, 23, 42, 0.55);
-                    color: rgba(226, 232, 240, 0.88);
-                    font-size: 11px;
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 6px;
+                    background: rgba(15, 23, 42, 0.62);
+                    color: rgba(226, 232, 240, 0.92);
+                    font-size: 13px;
                     font-weight: 800;
                     flex-shrink: 0;
                     transition: transform 0.18s ease;
@@ -334,12 +334,12 @@
             if (/coronal|escoliosis|scoliosis|cobb\s*cor|csvl/.test(hdrTxt) && !/sagital|sagittal/.test(hdrTxt)) {
                 return ['all', 'cor'];
             }
-            if (/sagital|sagittal|espinop|spinopel|roussouly|\bgap\b|global\s*tilt|lordos|cifos|kyph|sva|p[eé]lvic|pelvic|mod_7\b|mod_8\b/.test(hdrI18n + ' ' + hdrTxt)) {
+            if (/sagital|sagittal|espinop|spinopel|roussouly|abelin|genevois|\beia\b|\bgap\b|global\s*tilt|lordos|cifos|kyph|sva|p[eé]lvic|pelvic|mod_7\b|mod_8\b/.test(hdrI18n + ' ' + hdrTxt)) {
                 return ['all', 'sag'];
             }
 
             const tags = ['all'];
-            if (/sagital|sagittal|l1-s1|l4-s1|t4-pa|l1-pa|sva|\bpi\b|\bpt\b|\bss\b|osteotom|roussouly|\bgap\b|espondilolist/.test(fullTxt)) tags.push('sag');
+            if (/sagital|sagittal|l1-s1|l4-s1|t4-pa|l1-pa|sva|\bpi\b|\bpt\b|\bss\b|osteotom|roussouly|abelin|genevois|\bgap\b|espondilolist/.test(fullTxt)) tags.push('sag');
             if (/coronal|csvl|asc-r|ascr|vbt|cobb|nash|axial|bending|t1\s*tilt|clavic|oblicuidad|c7-s1|t7-s1|\bbao\b|ap\b/.test(fullTxt)) tags.push('cor');
             if (/cervic|c2-c7|c2\s*tilt|csva|acdf/.test(fullTxt)) tags.push('cerv');
             if (tags.length === 1) return ['all', 'sag', 'cor', 'cerv'];
@@ -426,6 +426,54 @@
             }
         }
 
+        function setHeaderNumberPrefix(hdrEl, prefixStr) {
+            if (!hdrEl) return;
+            const walker = document.createTreeWalker(hdrEl, NodeFilter.SHOW_TEXT, null);
+            let node;
+            while ((node = walker.nextNode())) {
+                if (node.nodeValue && node.nodeValue.trim().length > 0) {
+                    const clean = node.nodeValue.replace(/^\s*\d+[A-Za-z]?\.\s*/, '');
+                    const nextVal = prefixStr + clean;
+                    if (node.nodeValue !== nextVal) {
+                        node.nodeValue = nextVal;
+                    }
+                    return;
+                }
+            }
+        }
+
+        function renumberSidebarModules() {
+            const container = getSidebarCardsContainer();
+            if (!container) return;
+            const cards = getAllAccordionCards(container);
+            let seqNum = 0;
+
+            cards.forEach(card => {
+                if (card.dataset.spMergedHidden === '1') return;
+                const hdr = card.firstElementChild;
+                if (!hdr) return;
+
+                const hdrI18n = (hdr.getAttribute('data-i18n') || '').toLowerCase();
+                const cleanTxt = (hdr.textContent || '').replace(/^\s*\d+[A-Za-z]?\.\s*/, '').trim().toLowerCase();
+
+                // Mantener 7B (Tornillos/Barras/ASC-R) y 7C (Cajas) como sub-bloques de 7. Osteotomías
+                const is7B = (hdrI18n === 'mod_7b_imp') || (/tornillo|screw|barra|rod|asc-r/.test(cleanTxt) && !/placa\s*acdf|cervic/.test(cleanTxt));
+                const is7C = (card.id === 'sp-cage-card' || hdrI18n === 'mod_7c_cage' || /cajas?\s*intersom|interbody\s*cages?/.test(cleanTxt));
+
+                if (is7B && seqNum >= 7) {
+                    setHeaderNumberPrefix(hdr, `${seqNum}B. `);
+                    return;
+                }
+                if (is7C && seqNum >= 7) {
+                    setHeaderNumberPrefix(hdr, `${seqNum}C. `);
+                    return;
+                }
+
+                seqNum += 1;
+                setHeaderNumberPrefix(hdr, `${seqNum}. `);
+            });
+        }
+
         function ensureSidebarFilterAndAccordions() {
             const container = getSidebarCardsContainer();
             if (!container) return;
@@ -501,6 +549,7 @@
                 container.dataset.spAccBooted = '1';
             }
 
+            renumberSidebarModules();
             applyProjectionFilter(state.filter);
         }
 
@@ -788,6 +837,7 @@
             const prevSetLang = setLanguage;
             setLanguage = function(lang) {
                 const r = prevSetLang.apply(this, arguments);
+                renumberSidebarModules();
                 refreshFilterBarLabels();
                 updateCalibrationBadge();
                 fixHeaderIconsLayout();
@@ -805,6 +855,7 @@
         }
 
         document.addEventListener('sp-lang-sync', () => {
+            renumberSidebarModules();
             refreshFilterBarLabels();
             updateCalibrationBadge();
             fixHeaderIconsLayout();
@@ -819,10 +870,11 @@
 
         bootstrapDesign();
         setInterval(() => {
+            renumberSidebarModules();
             updateCalibrationBadge();
             fixHeaderIconsLayout();
         }, 2500);
     } catch (err) {
-        console.warn('Módulo diseno_pro V4:', err);
+        console.warn('Módulo diseno_pro V5:', err);
     }
 })();
