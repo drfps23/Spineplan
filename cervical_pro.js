@@ -1,14 +1,13 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V1 (cervical_pro.js): CERVICAL AVANZADO Y PLACA ACDF (6B)
-// - Métricas cervicales sagitales en vivo:
-//   * T1 Slope (T1S): 2 clics sobre platillo superior de T1
-//   * Lordosis Cervical C2-C7 (CL): 4 clics (o lectura automática si ya mediste C2-C7)
-//   * Mismatch T1S - CL automático con semáforo clínico orientativo
-//   * Ángulo Occipitocervical C0-C2 (McGregor vs platillo inferior C2): 4 clics
-// - Placa Cervical Anterior (ACDF) bloqueada e interactiva (1 a 4 niveles):
-//   * 4, 6, 8 o 10 tornillos divergentes con inclinación y longitud regulables
-//   * Arrastre, rotación por tirador amarillo, escala y volteo anterior (⇄) en PC/tablet/celular
-// - Panel flotante en pantalla (#sp-cerv-float-panel) + API window.getCervicalProSummary()
+// MÓDULO INDEPENDIENTE V2 (cervical_pro.js):
+// 6. PERFIL SAGITAL CERVICAL Y PLACA ACDF (UNIFICADO EN POSICIÓN #6)
+// - Unifica el módulo 6 nativo (C2-C7, cSVA, C2 Tilt) con los parámetros
+//   cervicales avanzados (T1 Slope, C0-C2, Mismatch T1S − CL) y el material
+//   de síntesis (Placa Cervical Anterior ACDF 1–4 niveles) en una sola tarjeta
+//   ubicada exactamente en la posición #6 (entre 5 y 7. Osteotomías).
+// - Reutiliza automáticamente cualquier medición C2-C7 / cSVA / C2 Tilt ya
+//   trazada para evitar choques o duplicados.
+// - Panel flotante en pantalla (#sp-cerv-float-panel) + API getCervicalProSummary()
 // ============================================================================
 
 (function() {
@@ -24,6 +23,12 @@
             2: { heightMm: 38, screws: 6 },
             3: { heightMm: 54, screws: 8 },
             4: { heightMm: 70, screws: 10 }
+        };
+
+        const nativeRefs = {
+            oldCard: null,
+            clBtn: null,
+            adoptedCount: 0
         };
 
         const state = {
@@ -43,20 +48,22 @@
             floatCollapsed: false
         };
 
-        let plateDragState = null; // { type: 'plateMove' | 'plateRot', item, offX, offY }
+        let plateDragState = null;
         let lastTapTs = 0;
 
         if (typeof I18N !== 'undefined') {
             Object.assign(I18N.en, {
-                mod_6b_cerv: "6B. Advanced Cervical & ACDF Plate",
-                cerv_sub: "T1 Slope, C0-C2, T1S-CL Mismatch & Anterior Plate",
+                mod_6_unified: "6. Cervical Sagittal Profile & ACDF Plate",
+                cerv_sub: "C2-C7, cSVA, T1 Slope, C0-C2, T1S-CL & Anterior Plate",
                 cerv_btn_panel: "📐 Live Cervical & ACDF Panel",
+                cerv_base_hdr: "Base Cervical Measurements",
+                cerv_adv_hdr: "Advanced Alignment (T1S • C0-C2 • Mismatch)",
                 cerv_btn_t1s: "📐 T1 Slope (2 pts)",
                 cerv_btn_cl: "📐 C2-C7 CL (4 pts)",
                 cerv_btn_c0c2: "📐 C0-C2 Angle (4 pts)",
                 cerv_btn_plate: "🔩 Place ACDF Plate",
                 cerv_btn_cancel: "❌ Cancel Trace",
-                cerv_plate_hdr: "Anterior Cervical Plate (ACDF)",
+                cerv_plate_hdr: "Fixation • Anterior Cervical Plate (ACDF)",
                 cerv_lvl_lbl: "Levels:",
                 cerv_slen_lbl: "Screw length:",
                 cerv_sang_lbl: "Divergence:",
@@ -64,15 +71,17 @@
                 cerv_clear: "Clear"
             });
             Object.assign(I18N.es, {
-                mod_6b_cerv: "6B. Cervical Avanzado y Placa ACDF",
-                cerv_sub: "T1 Slope, C0-C2, Mismatch T1S-CL y Placa Anterior",
+                mod_6_unified: "6. Perfil Sagital Cervical y Placa ACDF",
+                cerv_sub: "C2-C7, cSVA, T1 Slope, C0-C2, T1S-CL y Placa Anterior",
                 cerv_btn_panel: "📐 Panel Cervical y Placa ACDF (En Pantalla)",
+                cerv_base_hdr: "Mediciones Cervicales Base",
+                cerv_adv_hdr: "Parámetros Avanzados (T1S • C0-C2 • Mismatch)",
                 cerv_btn_t1s: "📐 T1 Slope (2 pts)",
                 cerv_btn_cl: "📐 Lordosis C2-C7 (4 pts)",
                 cerv_btn_c0c2: "📐 Ángulo C0-C2 (4 pts)",
                 cerv_btn_plate: "🔩 Colocar Placa ACDF",
                 cerv_btn_cancel: "❌ Cancelar Trazado",
-                cerv_plate_hdr: "Placa Cervical Anterior (ACDF)",
+                cerv_plate_hdr: "Material de Síntesis • Placa ACDF",
                 cerv_lvl_lbl: "Niveles:",
                 cerv_slen_lbl: "Largo tornillo:",
                 cerv_sang_lbl: "Divergencia:",
@@ -160,8 +169,69 @@
         }
 
         // ====================================================================
-        // 1. CÁLCULOS CERVICALES (T1 SLOPE, C2-C7 CL, T1S-CL MISMATCH, C0-C2)
+        // 0. LOCALIZACIÓN EXACTA DEL MÓDULO 6 NATIVO PARA UNIFICACIÓN EN SLOT #6
         // ====================================================================
+        function getSidebarCardsContainer() {
+            const mod6 = document.querySelector('[data-i18n="mod_6"]');
+            if (mod6 && mod6.parentElement && mod6.parentElement.parentNode) return mod6.parentElement.parentNode;
+            const mod7 = document.querySelector('[data-i18n="mod_7"]');
+            if (mod7 && mod7.parentElement && mod7.parentElement.parentNode) return mod7.parentElement.parentNode;
+            return null;
+        }
+
+        function findNativeModule6Card(container) {
+            if (!container) return null;
+            const byI18n = document.querySelector('[data-i18n="mod_6"]');
+            if (byI18n && byI18n.parentElement && byI18n.parentElement.id !== 'sp-cerv-card') {
+                return byI18n.parentElement;
+            }
+            const cards = Array.from(container.children).filter(el => el && el.tagName === 'DIV' && el.id !== 'sp-cerv-card');
+            return cards.find(card => {
+                const hdr = card.firstElementChild;
+                if (!hdr) return false;
+                const txt = (hdr.textContent || '').trim().toLowerCase();
+                return /^6\.\s*/.test(txt) || /perfil\s*sagital\s*cervical|cervical\s*sagittal/i.test(txt);
+            }) || null;
+        }
+
+        function findFallbackAnchorForSlot6(container) {
+            if (!container) return null;
+            const cards = Array.from(container.children).filter(el => el && el.tagName === 'DIV' && el.id !== 'sp-cerv-card');
+            // Insertar justo antes de "7. Osteotomías" si no se encontró el módulo 6
+            const ostCard = cards.find(c => {
+                const t = (c.firstElementChild ? c.firstElementChild.textContent : '').trim().toLowerCase();
+                return /^7\.\s*osteotom/.test(t) || /osteotom[ií]as/.test(t);
+            });
+            if (ostCard) return { ref: ostCard, mode: 'before' };
+            // O justo después de "5. Perfil Teórico Ideal"
+            const mod5Card = cards.find(c => {
+                const t = (c.firstElementChild ? c.firstElementChild.textContent : '').trim().toLowerCase();
+                return /^5\.\s*/.test(t) || /perfil\s*te[oó]rico|theoretical\s*profile/.test(t);
+            });
+            if (mod5Card) return { ref: mod5Card, mode: 'after' };
+            return null;
+        }
+
+        function triggerNativeOrFallbackCL() {
+            if (state.activeSubTool) startOrCancelCervTool(state.activeSubTool);
+            if (nativeRefs.clBtn) {
+                closeMobileSidebarSafe();
+                nativeRefs.clBtn.click();
+                return;
+            }
+            startOrCancelCervTool('cerv_cl');
+        }
+
+        // ====================================================================
+        // 1. CÁLCULOS CERVICALES UNIFICADOS (RESPETA PARÁMETROS YA MEDIDOS)
+        // ====================================================================
+        function parseNum(v) {
+            if (v === undefined || v === null || v === '') return null;
+            if (typeof v === 'number') return isFinite(v) ? v : null;
+            const m = String(v).replace(',', '.').match(/-?\d+(\.\d+)?/);
+            return m ? parseFloat(m[0]) : null;
+        }
+
         function computeHorizontalAngle(pts) {
             if (!pts || pts.length < 2) return null;
             const pL = (pts[0].x <= pts[1].x) ? pts[0] : pts[1];
@@ -192,13 +262,19 @@
             const clM   = lastOf('cerv_cl');
             const c0c2M = lastOf('cerv_c0c2');
 
-            const t1s = t1sM ? computeHorizontalAngle(t1sM.points) : null;
+            const res = (typeof window.currentResults === 'object' && window.currentResults) ? window.currentResults : {};
 
-            // Leer CL de nuestra medición 6B o del resultado nativo C2-C7 si ya existe
-            let cl = clM ? computeCobbAngle(clM.points) : null;
-            if (cl === null && window.currentResults && typeof window.currentResults['C2-C7'] === 'number' && isFinite(window.currentResults['C2-C7'])) {
-                cl = Math.round(Math.abs(window.currentResults['C2-C7']) * 10) / 10;
-            }
+            // T1 Slope: propio o si existiera en currentResults
+            let t1s = t1sM ? computeHorizontalAngle(t1sM.points) : parseNum(res['T1S'] ?? res['T1 Slope']);
+
+            // Lordosis Cervical C2-C7 (CL): toma primero la medición nativa de Módulo 6 si ya fue medida, o nuestra cerv_cl
+            let cl = parseNum(res['C2-C7'] ?? res['CL'] ?? res['C2-C7 (CL)']);
+            if (cl !== null) cl = Math.round(Math.abs(cl) * 10) / 10;
+            if (cl === null && clM) cl = computeCobbAngle(clM.points);
+
+            // C2 Tilt y cSVA ya medidos en el módulo 6 base
+            const c2Tilt = parseNum(res['C2 Tilt']);
+            const csvaRaw = (res['cSVA'] !== undefined && res['cSVA'] !== null && res['cSVA'] !== '') ? String(res['cSVA']) : null;
 
             const c0c2 = c0c2M ? computeCobbAngle(c0c2M.points) : null;
 
@@ -219,7 +295,11 @@
             }
 
             const plates = getPlates();
-            return { t1s, cl, c0c2, mismatch, mismatchColor, mismatchCatEs, mismatchCatEn, platesCount: plates.length };
+            return {
+                t1s, cl, c0c2, c2Tilt, csvaRaw,
+                mismatch, mismatchColor, mismatchCatEs, mismatchCatEn,
+                platesCount: plates.length
+            };
         }
 
         window.getCervicalProSummary = getCervicalSummary;
@@ -271,7 +351,6 @@
                 const pL = (m.points[0].x <= m.points[1].x) ? m.points[0] : m.points[1];
                 const pR = (m.points[0].x <= m.points[1].x) ? m.points[1] : m.points[0];
 
-                // Horizontal de referencia desde el extremo más bajo
                 const refY = Math.max(pL.y, pR.y);
                 targetCtx.beginPath();
                 targetCtx.moveTo(pL.x - 14 / sc, refY);
@@ -340,7 +419,6 @@
             const { hPx } = getPlateDimensionsPx(plate, cmVal, sc);
             const rad = ((plate.rotDeg || 0) * Math.PI) / 180;
             const dist = (hPx / 2) + (16 / sc);
-            // Tirador arriba de la placa
             return {
                 x: plate.x + Math.sin(rad) * dist,
                 y: plate.y - Math.cos(rad) * dist
@@ -349,7 +427,7 @@
 
         function drawAcdfPlate(targetCtx, plate, cmVal, sc, isSelected, isLive) {
             const { hPx, thickPx, sLenPx, screwPairs } = getPlateDimensionsPx(plate, cmVal, sc);
-            const dir = plate.dir || 1; // +1 = cara anterior a derecha -> tornillos apuntan hacia izquierda (-1)
+            const dir = plate.dir || 1;
             const screwDirX = -dir;
             const rotRad = ((plate.rotDeg || 0) * Math.PI) / 180;
             const isBlue = plate.colorKey === 'blue';
@@ -371,21 +449,19 @@
                 targetCtx.restore();
             }
 
-            // 1. Tornillos cervicales anteriores bloqueados (divergentes en extremos, horizontales en niveles intermedios)
             const sWidth = Math.max(2.0 / sc, thickPx * 0.72);
             for (let i = 0; i < screwPairs; i++) {
                 const frac = screwPairs > 1 ? (i / (screwPairs - 1)) : 0.5;
                 const sy = (-hPx * 0.39) + frac * (hPx * 0.78);
 
                 let ang = 0;
-                if (i === 0) ang = -divRad;                 // Tornillo craneal apunta ligeramente hacia arriba
-                else if (i === screwPairs - 1) ang = divRad; // Tornillo caudal apunta ligeramente hacia abajo
+                if (i === 0) ang = -divRad;
+                else if (i === screwPairs - 1) ang = divRad;
 
                 const tx = screwDirX * Math.cos(ang) * sLenPx;
                 const ty = sy + Math.sin(ang) * sLenPx;
 
                 targetCtx.save();
-                // Cuerpo metálico del tornillo
                 targetCtx.beginPath();
                 targetCtx.moveTo(0, sy);
                 targetCtx.lineTo(tx, ty);
@@ -402,7 +478,6 @@
                 targetCtx.lineWidth = sWidth * 0.35;
                 targetCtx.stroke();
 
-                // Pequeñas muescas de rosca
                 const steps = 5;
                 targetCtx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
                 targetCtx.lineWidth = Math.max(0.6 / sc, sWidth * 0.25);
@@ -420,7 +495,6 @@
                 targetCtx.restore();
             }
 
-            // 2. Perfil bajo de la placa anterior (con ligera curvatura lordótica)
             const plateGrad = targetCtx.createLinearGradient(-thickPx, 0, thickPx, 0);
             plateGrad.addColorStop(0.0, cDark);
             plateGrad.addColorStop(0.45, cLight);
@@ -436,7 +510,6 @@
             targetCtx.lineWidth = 0.9 / sc;
             targetCtx.stroke();
 
-            // Cabezas de bloqueo sobre la placa
             for (let i = 0; i < screwPairs; i++) {
                 const frac = screwPairs > 1 ? (i / (screwPairs - 1)) : 0.5;
                 const sy = (-hPx * 0.39) + frac * (hPx * 0.78);
@@ -451,7 +524,6 @@
 
             targetCtx.restore();
 
-            // Tirador amarillo de rotación arriba de la placa cuando está seleccionada
             if (isLive && isSelected) {
                 const hPos = getPlateHandleWorld(plate, cmVal, sc);
                 targetCtx.save();
@@ -671,12 +743,18 @@
         }
 
         // ====================================================================
-        // 4. PANEL FLOTANTE EN PANTALLA (#sp-cerv-float-panel) + TARJETA 6B
+        // 4. PANEL FLOTANTE EN PANTALLA (#sp-cerv-float-panel) + TARJETA #6 UNIFICADA
         // ====================================================================
         function buildCervMetricsHtml() {
             const isEs = isEsLang();
             const s = getCervicalSummary();
             const rows = [];
+            if (s.c2Tilt !== null) {
+                rows.push(`<div class="flex justify-between"><span class="text-gray-400">C2 Tilt:</span><strong class="text-cyan-300">${s.c2Tilt.toFixed(1)}°</strong></div>`);
+            }
+            if (s.csvaRaw !== null) {
+                rows.push(`<div class="flex justify-between"><span class="text-gray-400">cSVA:</span><strong class="text-amber-300">${esc(s.csvaRaw)}</strong></div>`);
+            }
             rows.push(`<div class="flex justify-between"><span class="text-gray-400">T1 Slope (T1S):</span><strong class="text-sky-300">${s.t1s !== null ? s.t1s.toFixed(1) + '°' : '-'}</strong></div>`);
             rows.push(`<div class="flex justify-between"><span class="text-gray-400">C2-C7 (CL):</span><strong class="text-emerald-300">${s.cl !== null ? s.cl.toFixed(1) + '°' : '-'}</strong></div>`);
             if (s.mismatch !== null) {
@@ -707,7 +785,7 @@
                 <div id="sp-cerv-fl-hdr" class="flex items-center justify-between gap-2 bg-gray-900 px-3 py-2 border-b border-gray-800 cursor-move">
                     <div class="flex items-center gap-1.5 pointer-events-none">
                         <span>🦴</span>
-                        <span id="sp-cerv-fl-title" class="font-bold text-purple-300 text-[11.5px]">Cervical Avanzado y ACDF</span>
+                        <span id="sp-cerv-fl-title" class="font-bold text-purple-300 text-[11.5px]">Perfil Cervical y Placa ACDF</span>
                     </div>
                     <div class="flex items-center gap-1">
                         <button type="button" id="sp-cerv-fl-min" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-[11px] font-bold leading-none">−</button>
@@ -793,7 +871,7 @@
             };
 
             document.getElementById('cerv-fl-t1s').onclick = () => startOrCancelCervTool('cerv_t1s');
-            document.getElementById('cerv-fl-cl').onclick  = () => startOrCancelCervTool('cerv_cl');
+            document.getElementById('cerv-fl-cl').onclick  = triggerNativeOrFallbackCL;
             document.getElementById('cerv-fl-c0c2').onclick = () => startOrCancelCervTool('cerv_c0c2');
             document.getElementById('cerv-fl-place-plate').onclick = () => startOrCancelCervTool('cerv_plate');
             panel.querySelectorAll('[data-cerv-fl-lvl]').forEach(btn => {
@@ -917,17 +995,18 @@
                 }
             }
             const flTitle = document.getElementById('sp-cerv-fl-title');
-            if (flTitle) flTitle.textContent = isEs ? 'Cervical Avanzado y ACDF' : 'Advanced Cervical & ACDF';
+            if (flTitle) flTitle.textContent = isEs ? 'Perfil Cervical y Placa ACDF' : 'Cervical Profile & ACDF Plate';
         }
 
-        function injectCervicalCard() {
+        function injectUnifiedCervicalCard() {
             const old = document.getElementById('sp-cerv-card');
             if (old) old.remove();
 
-            // Colocar justo debajo de 6. Perfil Sagital Cervical (o antes de 7. Osteotomías)
-            const mod7 = document.querySelector('[data-i18n="mod_7"]');
-            if (!mod7 || !mod7.parentElement || !mod7.parentElement.parentNode) return;
-            const parent = mod7.parentElement.parentNode;
+            const container = getSidebarCardsContainer();
+            if (!container) return;
+
+            const nativeMod6 = findNativeModule6Card(container);
+            const fallbackAnchor = nativeMod6 ? null : findFallbackAnchorForSlot6(container);
 
             const lvlBtns = [1, 2, 3, 4].map(n =>
                 `<button type="button" data-cerv-lvl="${n}" class="flex-1 py-0.5 rounded text-[10px] font-bold bg-gray-800 text-gray-300 border border-gray-700">${n}N</button>`
@@ -937,13 +1016,21 @@
             card.id = 'sp-cerv-card';
             card.className = 'border border-purple-700/80 rounded-lg overflow-hidden';
             card.innerHTML = `
-                <div class="bg-purple-900/35 px-3 py-2 text-sm font-semibold text-purple-300" data-i18n="mod_6b_cerv">6B. Advanced Cervical & ACDF Plate</div>
+                <div class="bg-purple-900/35 px-3 py-2 text-sm font-semibold text-purple-300" data-i18n="mod_6_unified">6. Cervical Sagittal Profile & ACDF Plate</div>
                 <div class="p-3 bg-gray-900/50 space-y-2.5">
-                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="cerv_sub">T1 Slope, C0-C2, T1S-CL Mismatch & Anterior Plate</span>
+                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="cerv_sub">C2-C7, cSVA, T1 Slope, C0-C2, T1S-CL & Anterior Plate</span>
 
                     <button type="button" id="cerv-btn-panel" class="w-full border border-purple-500 bg-purple-600/25 hover:bg-purple-600 text-purple-200 hover:text-white rounded px-2 py-2 text-xs font-bold transition-colors shadow" data-i18n="cerv_btn_panel">📐 Live Cervical & ACDF Panel</button>
 
+                    <!-- Bloque A: Mediciones nativas adoptadas del Módulo 6 (sin choques ni duplicados) -->
+                    <div id="sp-cerv-base-box" class="hidden bg-gray-950/80 border border-gray-800 rounded-lg p-2 space-y-1.5">
+                        <span class="text-[10px] font-bold uppercase text-cyan-300 block" data-i18n="cerv_base_hdr">Base Cervical Measurements</span>
+                        <div id="sp-cerv-native-slot" class="space-y-1.5"></div>
+                    </div>
+
+                    <!-- Bloque B: Parámetros avanzados + Lectura unificada (toma en cuenta lo ya medido) -->
                     <div class="bg-gray-950/80 border border-gray-800 rounded-lg p-2 space-y-1.5">
+                        <span class="text-[10px] font-bold uppercase text-purple-300 block" data-i18n="cerv_adv_hdr">Advanced Alignment (T1S • C0-C2 • Mismatch)</span>
                         <div class="space-y-1">
                             <button type="button" id="cerv-btn-t1s" data-i18n="cerv_btn_t1s">📐 T1 Slope (2 pts)</button>
                             <button type="button" id="cerv-btn-cl" data-i18n="cerv_btn_cl">📐 C2-C7 CL (4 pts)</button>
@@ -952,9 +1039,10 @@
                         <div id="sp-cerv-side-metrics" class="pt-1.5 border-t border-gray-800 space-y-0.5 text-[10.5px]"></div>
                     </div>
 
+                    <!-- Bloque C: Material de síntesis separado abajo (Placa Cervical Anterior ACDF) -->
                     <div class="bg-gray-950/80 border border-sky-800/60 rounded-lg p-2 space-y-1.5">
                         <div class="flex items-center justify-between gap-1">
-                            <span class="text-[10px] font-bold uppercase text-sky-300" data-i18n="cerv_plate_hdr">Anterior Cervical Plate (ACDF)</span>
+                            <span class="text-[10px] font-bold uppercase text-sky-300" data-i18n="cerv_plate_hdr">Fixation • Anterior Cervical Plate (ACDF)</span>
                             <div class="flex items-center gap-1">
                                 <button type="button" id="cerv-col-ti">Ti</button>
                                 <button type="button" id="cerv-col-bl">Azul</button>
@@ -984,11 +1072,57 @@
                 </div>
             `;
 
-            parent.insertBefore(card, mod7.parentElement);
+            // Insertar EXACTAMENTE en posición #6 (reemplazando visualmente al módulo 6 original)
+            if (nativeMod6 && nativeMod6.parentNode === container) {
+                container.insertBefore(card, nativeMod6);
+                nativeRefs.oldCard = nativeMod6;
+
+                // Mover los controles reales del módulo 6 dentro de #sp-cerv-native-slot conservando sus eventos nativos
+                const nativeBodyKids = Array.from(nativeMod6.children).slice(1);
+                const slotEl = card.querySelector('#sp-cerv-native-slot');
+                const baseBox = card.querySelector('#sp-cerv-base-box');
+
+                if (nativeBodyKids.length && slotEl) {
+                    nativeBodyKids.forEach(node => {
+                        node.style.display = '';
+                        node.style.padding = '0';
+                        node.style.background = 'transparent';
+                        slotEl.appendChild(node);
+                    });
+
+                    const adoptedBtns = Array.from(slotEl.querySelectorAll('button'));
+                    nativeRefs.adoptedCount = adoptedBtns.length;
+                    if (adoptedBtns.length > 0 && baseBox) {
+                        baseBox.classList.remove('hidden');
+                        // Detectar si el módulo 6 ya trae su propio botón de Lordosis C2-C7 para no duplicarlo
+                        nativeRefs.clBtn = adoptedBtns.find(b => {
+                            const meta = `${b.id || ''} ${b.getAttribute('onclick') || ''} ${b.getAttribute('data-i18n') || ''} ${b.textContent || ''}`.toLowerCase();
+                            return /c2[\s-]*c7|lordosis\s*cerv|cerv.*lord/.test(meta);
+                        }) || null;
+
+                        if (nativeRefs.clBtn) {
+                            const dupClBtn = card.querySelector('#cerv-btn-cl');
+                            if (dupClBtn) dupClBtn.classList.add('hidden');
+                        }
+                    }
+                }
+
+                // Ocultar definitivamente el cascarón antiguo del módulo 6
+                nativeMod6.dataset.spMergedHidden = '1';
+                nativeMod6.style.display = 'none';
+            } else if (fallbackAnchor) {
+                if (fallbackAnchor.mode === 'before') {
+                    container.insertBefore(card, fallbackAnchor.ref);
+                } else {
+                    container.insertBefore(card, fallbackAnchor.ref.nextSibling);
+                }
+            } else {
+                container.appendChild(card);
+            }
 
             document.getElementById('cerv-btn-panel').onclick = () => openOrToggleCervPanel(false);
             document.getElementById('cerv-btn-t1s').onclick   = () => startOrCancelCervTool('cerv_t1s');
-            document.getElementById('cerv-btn-cl').onclick    = () => startOrCancelCervTool('cerv_cl');
+            document.getElementById('cerv-btn-cl').onclick    = triggerNativeOrFallbackCL;
             document.getElementById('cerv-btn-c0c2').onclick  = () => startOrCancelCervTool('cerv_c0c2');
             document.getElementById('cerv-btn-plate').onclick = () => startOrCancelCervTool('cerv_plate');
 
@@ -1222,11 +1356,11 @@
             };
         }
 
-        injectCervicalCard();
+        injectUnifiedCervicalCard();
         if (typeof setLanguage === 'function' && typeof currentLang === 'string') {
             setLanguage(currentLang);
         }
     } catch (err) {
-        console.warn('Módulo cervical_pro V1:', err);
+        console.warn('Módulo cervical_pro V2:', err);
     }
 })();
