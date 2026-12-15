@@ -1,5 +1,5 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V5 (diseno_pro.js): INTERFAZ UNIFICADA, NUMERACIÓN SECUENCIAL Y MÓVIL/TABLET FIX
+// MÓDULO INDEPENDIENTE V6 (diseno_pro.js): INTERFAZ UNIFICADA, COORDINADOR 7D (S2AI/ADR) Y MÓVIL/TABLET FIX
 // - FIX MÓVIL/TABLET: Blinda el botón/label verde de subir foto (#imageLoader)
 //   y TODOS los botones/iconos de la barra superior con flex-shrink: 0 para que
 //   nunca se aplasten en celulares ni tablets
@@ -220,7 +220,8 @@
                 #implants-box,
                 #sp-rot-live-panel,
                 #sp-cor-float-panel,
-                #sp-cerv-float-panel {
+                #sp-cerv-float-panel,
+                #sp-adv-imp-panel {
                     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65) !important;
                 }
 
@@ -319,7 +320,7 @@
             if (id === 'sp-rot-card' || id === 'sp-cor-card' || /rotaci[oó]n|axial|nash|raimondi|bending|balance\s*coronal|plano\s*coronal|hombro|oblicuidad|c7-s1|t7-s1|\bbao\b/.test(hdrTxt)) {
                 return ['all', 'cor'];
             }
-            if (id === 'sp-cage-card' || /intersom|cage|alif|tlif|xlif/.test(hdrTxt)) {
+            if (id === 'sp-cage-card' || id === 'sp-adv-imp-card' || /intersom|cage|alif|tlif|xlif|s2ai|il[ií]aco|\badr\b/.test(hdrTxt)) {
                 return ['all', 'sag', 'cor', 'cerv'];
             }
             if (/asc-r|ascr|vbt|tether|tornillo|screw|barra|rod/.test(hdrTxt)) {
@@ -456,9 +457,10 @@
                 const hdrI18n = (hdr.getAttribute('data-i18n') || '').toLowerCase();
                 const cleanTxt = (hdr.textContent || '').replace(/^\s*\d+[A-Za-z]?\.\s*/, '').trim().toLowerCase();
 
-                // Mantener 7B (Tornillos/Barras/ASC-R) y 7C (Cajas) como sub-bloques de 7. Osteotomías
-                const is7B = (hdrI18n === 'mod_7b_imp') || (/tornillo|screw|barra|rod|asc-r/.test(cleanTxt) && !/placa\s*acdf|cervic/.test(cleanTxt));
+                // Mantener 7B (Tornillos/ASC-R), 7C (Cajas) y 7D (S2AI/Ilíaco/ADR) como sub-bloques de 7. Osteotomías
+                const is7B = (hdrI18n === 'mod_7b_imp') || (/tornillo|screw|barra|rod|asc-r/.test(cleanTxt) && !/placa\s*acdf|cervic|s2ai|il[ií]ac/.test(cleanTxt));
                 const is7C = (card.id === 'sp-cage-card' || hdrI18n === 'mod_7c_cage' || /cajas?\s*intersom|interbody\s*cages?/.test(cleanTxt));
+                const is7D = (card.id === 'sp-adv-imp-card' || hdrI18n === 'mod_7d_adv' || /s2ai|fijaci[oó]n\s*p[eé]lvica|pelvic\s*fixation|pr[oó]tesis\s*adr/.test(cleanTxt));
 
                 if (is7B && seqNum >= 7) {
                     setHeaderNumberPrefix(hdr, `${seqNum}B. `);
@@ -466,6 +468,10 @@
                 }
                 if (is7C && seqNum >= 7) {
                     setHeaderNumberPrefix(hdr, `${seqNum}C. `);
+                    return;
+                }
+                if (is7D && seqNum >= 7) {
+                    setHeaderNumberPrefix(hdr, `${seqNum}D. `);
                     return;
                 }
 
@@ -577,7 +583,8 @@
             { id: 'implants-box',        bodyId: 'rod-modal-body',  minBtnId: 'rod-modal-min' },
             { id: 'sp-rot-live-panel',   bodyId: 'sp-rot-live-body', minBtnId: 'sp-rot-live-min' },
             { id: 'sp-cor-float-panel',  bodyId: 'sp-cor-fl-body',   minBtnId: 'sp-cor-fl-min' },
-            { id: 'sp-cerv-float-panel', bodyId: 'sp-cerv-fl-body',  minBtnId: 'sp-cerv-fl-min' }
+            { id: 'sp-cerv-float-panel', bodyId: 'sp-cerv-fl-body',  minBtnId: 'sp-cerv-fl-min' },
+            { id: 'sp-adv-imp-panel',    bodyId: 'sp-adv-fl-body',   minBtnId: 'sp-adv-fl-min' }
         ];
 
         function isPanelExpanded(spec) {
@@ -875,6 +882,6 @@
             fixHeaderIconsLayout();
         }, 2500);
     } catch (err) {
-        console.warn('Módulo diseno_pro V5:', err);
+        console.warn('Módulo diseno_pro V6:', err);
     }
 })();
