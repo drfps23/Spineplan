@@ -1,5 +1,5 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V2 (coronal_pro.js): PLANO CORONAL, BALANCE Y BENDING (7E)
+// MÓDULO INDEPENDIENTE V3 (coronal_pro.js): PLANO CORONAL, BALANCE Y BENDING (7E)
 // - UNIFICACIÓN LIMPIA: Incorpora Ángulo de Cobb Coronal y Cefálicas Femorales
 //   dentro de 7E y oculta automáticamente la tarjeta antigua "Plano Coronal"
 //   para reducir la cantidad de módulos y evitar duplicados.
@@ -179,11 +179,11 @@
                 const hdrTxt = (hdr.textContent || '').toLowerCase();
                 const hdrI18n = (hdr.getAttribute('data-i18n') || '').toLowerCase();
 
-                // Identificar exclusivamente el antiguo módulo de Plano Coronal (sin tocar 1..7D ni 7B)
+                // Identificar EXCLUSIVAMENTE el antiguo módulo "10. Plano Coronal" (nunca tocar 8. Roussouly ni 9. GAP Score!)
                 const isLegacyCoronal =
                     (/plano\s*coronal|coronal\s*plane|an[aá]lisis\s*coronal|coronal\s*analysis|escoliosis\s*\(ap\)/i.test(hdrTxt) ||
-                     /^mod_8\b|^mod_cor/i.test(hdrI18n)) &&
-                    !/7b|7c|7d|7e|tornillo|screw|barra|rod|asc-r|vbt|rotaci|osteotom|sagital|cervic|b[aá]sic|p[eé]lvic/.test(hdrTxt);
+                     /^mod_cor/i.test(hdrI18n)) &&
+                    !/7b|7c|7d|7e|roussouly|\bgap\b|\bbao\b|espondilolist|mapeo|tornillo|screw|barra|rod|asc-r|vbt|rotaci|osteotom|sagital|cervic|b[aá]sic|p[eé]lvic/.test(hdrTxt);
 
                 if (!isLegacyCoronal) continue;
 
@@ -1310,9 +1310,14 @@
         }
 
         injectCoronalCard();
+        document.addEventListener('sp-lang-sync', () => {
+            absorbAndHideLegacyCoronalCard();
+            refreshAllCoronalUI();
+        });
         window.addEventListener('load', () => {
             absorbAndHideLegacyCoronalCard();
             setTimeout(absorbAndHideLegacyCoronalCard, 400);
+            setTimeout(absorbAndHideLegacyCoronalCard, 1100);
         });
         if (typeof setLanguage === 'function' && typeof currentLang === 'string') {
             setLanguage(currentLang);

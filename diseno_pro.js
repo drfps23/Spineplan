@@ -1,10 +1,14 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V3 (diseno_pro.js): INTERFAZ UNIFICADA, COORDINADOR Y NORMALIZADOR ASC-R
-// - Tema visual homologado (scrollbars delgados, sliders, tarjetas y botones táctiles)
-// - Menú lateral en Acordeones colapsables + Filtro rápido por proyección
-//   (Todo | Sagital | Coronal AP | Cervical) para eliminar fatiga de scroll
-// - Coordinador inteligente de paneles flotantes (evita solapamientos en móvil/tablet)
-// - Indicador dinámico de calibración en barra superior (📏 Sin calibrar / Calibrado)
+// MÓDULO INDEPENDIENTE V4 (diseno_pro.js): INTERFAZ UNIFICADA, MÓVIL/TABLET FIX
+// - FIX MÓVIL/TABLET: Blinda el botón/label verde de subir foto (#imageLoader)
+//   y TODOS los botones/iconos de la barra superior con flex-shrink: 0 para que
+//   nunca se aplasten en celulares ni tablets
+// - FIX SCROLL BARRA LATERAL (iOS/Android): Coloca la barra de filtro
+//   (Todo | Sagital | Coronal AP | Cervical) fija bajo "Sistema Listo" para que
+//   ningún módulo se asome detrás al hacer scroll
+// - FIX FLECHAS DE ACORDEÓN: Usa CSS ::after inmune a traducciones (setLanguage)
+// - Coordinador de paneles flotantes + auto-ajuste al rotar celular/tablet
+// - Indicador de calibración (📏 Sin calibrar / Calibrado) + normalizador ASC-R
 // ============================================================================
 
 (function() {
@@ -53,13 +57,48 @@
         function L() { return I18N_UI[getLang()]; }
 
         // ====================================================================
-        // 1. HOJA DE ESTILOS UNIFICADA (TEMA CLÍNICO OSCURO PULIDO)
+        // 1. HOJA DE ESTILOS UNIFICADA + BLINDAJE RESPONSIVE BARRA SUPERIOR
         // ====================================================================
         function injectUnifiedThemeCSS() {
-            if (document.getElementById('sp-pro-theme-css')) return;
+            const old = document.getElementById('sp-pro-theme-css');
+            if (old) old.remove();
             const style = document.createElement('style');
             style.id = 'sp-pro-theme-css';
             style.textContent = `
+                /* Blindaje total de la barra superior en celulares y tablets:
+                   ningún botón, select ni <label> de subir imagen puede aplastarse */
+                header button,
+                header label,
+                header select,
+                header a,
+                .sp-icon-strip-scroll > * {
+                    flex-shrink: 0 !important;
+                    white-space: nowrap !important;
+                }
+                .sp-icon-strip-scroll {
+                    -webkit-overflow-scrolling: touch;
+                    scrollbar-width: none;
+                }
+                .sp-icon-strip-scroll::-webkit-scrollbar {
+                    display: none;
+                }
+                header label.sp-upload-fix,
+                header button.sp-upload-fix {
+                    display: inline-flex !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    flex-shrink: 0 !important;
+                    min-width: 36px !important;
+                    min-height: 32px !important;
+                    padding: 5px 9px !important;
+                    overflow: visible !important;
+                    box-sizing: border-box !important;
+                }
+                header label.sp-upload-fix svg,
+                header button.sp-upload-fix svg {
+                    flex-shrink: 0 !important;
+                }
+
                 /* Scrollbars delgados y discretos en toda la app */
                 aside::-webkit-scrollbar,
                 #sidebar::-webkit-scrollbar,
@@ -96,7 +135,7 @@
                     }
                 }
 
-                /* Tarjetas del menú lateral tipo acordeón */
+                /* Tarjetas del menú lateral tipo acordeón con flecha CSS ::after inmune a traducciones */
                 .sp-acc-card {
                     transition: border-color 0.18s ease, box-shadow 0.18s ease;
                     border-radius: 10px !important;
@@ -117,7 +156,8 @@
                 .sp-acc-hdr:hover {
                     filter: brightness(1.12);
                 }
-                .sp-acc-chev {
+                .sp-acc-hdr::after {
+                    content: '▾';
                     display: inline-flex;
                     align-items: center;
                     justify-content: center;
@@ -125,28 +165,31 @@
                     height: 18px;
                     border-radius: 5px;
                     background: rgba(15, 23, 42, 0.55);
-                    color: rgba(226, 232, 240, 0.85);
-                    font-size: 10px;
+                    color: rgba(226, 232, 240, 0.88);
+                    font-size: 11px;
                     font-weight: 800;
                     flex-shrink: 0;
                     transition: transform 0.18s ease;
                 }
-                .sp-acc-card[data-sp-open="0"] .sp-acc-chev {
+                .sp-acc-card[data-sp-open="0"] > .sp-acc-hdr::after {
                     transform: rotate(-90deg);
                 }
 
-                /* Barra de filtro de proyección en el menú lateral */
+                /* Barra de filtro de proyección fija (sin que se asomen tarjetas arriba) */
                 #sp-proj-filter-bar {
+                    z-index: 20;
+                    background: #0b1220;
+                    border-bottom: 1px solid rgba(51, 65, 85, 0.9);
+                    padding: 8px 10px;
+                    flex-shrink: 0;
+                }
+                #sp-proj-filter-bar.sp-pf-sticky-fallback {
                     position: sticky;
                     top: 0;
-                    z-index: 15;
-                    background: rgba(2, 6, 23, 0.94);
-                    border: 1px solid rgba(51, 65, 85, 0.85);
+                    border: 1px solid rgba(51, 65, 85, 0.9);
                     border-radius: 10px;
-                    padding: 6px;
                     margin-bottom: 8px;
-                    backdrop-filter: blur(8px);
-                    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+                    box-shadow: 0 -18px 0 0 #0b1220, 0 6px 16px rgba(0, 0, 0, 0.45);
                 }
                 .sp-pf-btn {
                     flex: 1;
@@ -154,8 +197,8 @@
                     border-radius: 7px;
                     font-size: 10px;
                     font-weight: 700;
-                    border: 1px solid rgba(51, 65, 85, 0.8);
-                    background: rgba(15, 23, 42, 0.85);
+                    border: 1px solid rgba(51, 65, 85, 0.85);
+                    background: rgba(15, 23, 42, 0.9);
                     color: #94a3b8;
                     cursor: pointer;
                     transition: all 0.15s ease;
@@ -200,6 +243,52 @@
             document.head.appendChild(style);
         }
 
+        // Blindaje JS directo sobre el botón/label de carga de radiografía (#imageLoader)
+        // y todos los hijos de la barra de iconos en header (cubre iOS Safari, Android y tablets)
+        function fixHeaderIconsLayout() {
+            const header = document.querySelector('header');
+            if (!header) return;
+
+            const loader = document.getElementById('imageLoader');
+            const uploadTargets = new Set();
+
+            if (loader) {
+                const parentLbl = loader.closest('label, button');
+                if (parentLbl && header.contains(parentLbl)) uploadTargets.add(parentLbl);
+                const forLbl = header.querySelector('label[for="imageLoader"]');
+                if (forLbl) uploadTargets.add(forLbl);
+            }
+            header.querySelectorAll('label').forEach(lbl => {
+                if (lbl.querySelector('input[type="file"]') || lbl.getAttribute('for') === 'imageLoader') {
+                    uploadTargets.add(lbl);
+                }
+            });
+            header.querySelectorAll('button').forEach(b => {
+                const oc = (b.getAttribute('onclick') || '').toLowerCase();
+                if (oc.includes('imageloader') || oc.includes('upload')) uploadTargets.add(b);
+            });
+
+            uploadTargets.forEach(el => {
+                el.classList.add('sp-upload-fix');
+                el.style.flexShrink = '0';
+                el.style.minWidth = '36px';
+                el.style.minHeight = '32px';
+                el.style.whiteSpace = 'nowrap';
+            });
+
+            const toolbar = findHeaderToolbarRow(header);
+            if (toolbar) {
+                Array.from(toolbar.children).forEach(child => {
+                    if (child && child.style) {
+                        child.style.flexShrink = '0';
+                        if (child.tagName === 'LABEL' || child.tagName === 'BUTTON') {
+                            child.style.whiteSpace = 'nowrap';
+                        }
+                    }
+                });
+            }
+        }
+
         // ====================================================================
         // 2. MENÚ LATERAL EN ACORDEONES + FILTRO POR PROYECCIÓN
         // ====================================================================
@@ -208,7 +297,7 @@
             if (mod7 && mod7.parentElement && mod7.parentElement.parentNode) {
                 return mod7.parentElement.parentNode;
             }
-            const knownIds = ['sp-cage-card', 'sp-rot-card'];
+            const knownIds = ['sp-cage-card', 'sp-rot-card', 'sp-cor-card'];
             for (const id of knownIds) {
                 const el = document.getElementById(id);
                 if (el && el.parentNode) return el.parentNode;
@@ -223,12 +312,11 @@
             const hdrTxt = (hdrEl ? hdrEl.textContent : '').toLowerCase();
             const fullTxt = (card.textContent || '').toLowerCase();
 
-            // Tarjetas transversales siempre visibles (calibración, imagen/brillo, paciente, ajustes básicos)
-            if (/calibr|escala|scale|visor|brillo|bright|contrast|zoom|imagen|image|patient|pacient|b[aá]sic|basic|regla|ruler|mod_1\b/.test(hdrI18n + ' ' + hdrTxt)) {
+            // Tarjetas transversales siempre visibles
+            if (/calibr|escala|scale|visor|brillo|bright|contrast|zoom|imagen|image|patient|pacient|b[aá]sic|basic|regla|ruler|mapeo|mapping|mod_1\b/.test(hdrI18n + ' ' + hdrTxt)) {
                 return ['all', 'sag', 'cor', 'cerv'];
             }
-            // Módulos conocidos inyectados
-            if (id === 'sp-rot-card' || id === 'sp-cor-card' || /rotaci[oó]n|axial|nash|raimondi|bending|balance\s*coronal|hombro|oblicuidad|c7-s1|t7-s1/.test(hdrTxt)) {
+            if (id === 'sp-rot-card' || id === 'sp-cor-card' || /rotaci[oó]n|axial|nash|raimondi|bending|balance\s*coronal|plano\s*coronal|hombro|oblicuidad|c7-s1|t7-s1|\bbao\b/.test(hdrTxt)) {
                 return ['all', 'cor'];
             }
             if (id === 'sp-cage-card' || /intersom|cage|alif|tlif|xlif/.test(hdrTxt)) {
@@ -237,7 +325,7 @@
             if (/asc-r|ascr|vbt|tether|tornillo|screw|barra|rod/.test(hdrTxt)) {
                 return ['all', 'sag', 'cor'];
             }
-            if (/osteotom|schwab/.test(hdrTxt)) {
+            if (/osteotom|schwab|espondilolist|spondylolist|meyerding/.test(hdrTxt)) {
                 return ['all', 'sag'];
             }
             if (id === 'sp-cerv-card' || (/cervic|c2|csva|c0-c2|t1 slope|acdf/.test(hdrTxt) && !/lumbar|l1-s1|p[eé]lvic|pelvic/.test(hdrTxt))) {
@@ -246,14 +334,13 @@
             if (/coronal|escoliosis|scoliosis|cobb\s*cor|csvl/.test(hdrTxt) && !/sagital|sagittal/.test(hdrTxt)) {
                 return ['all', 'cor'];
             }
-            if (/sagital|sagittal|espinop|spinopel|roussouly|gap|global\s*tilt|lordos|cifos|kyph|sva|p[eé]lvic|pelvic|mod_7\b/.test(hdrI18n + ' ' + hdrTxt)) {
+            if (/sagital|sagittal|espinop|spinopel|roussouly|\bgap\b|global\s*tilt|lordos|cifos|kyph|sva|p[eé]lvic|pelvic|mod_7\b|mod_8\b/.test(hdrI18n + ' ' + hdrTxt)) {
                 return ['all', 'sag'];
             }
 
-            // Heurística secundaria por contenido interno
             const tags = ['all'];
-            if (/sagital|sagittal|l1-s1|l4-s1|t4-pa|l1-pa|sva|\bpi\b|\bpt\b|\bss\b|osteotom|roussouly|gap/.test(fullTxt)) tags.push('sag');
-            if (/coronal|csvl|asc-r|ascr|vbt|cobb|nash|axial|bending|t1\s*tilt|clavic|oblicuidad|c7-s1|t7-s1|ap\b/.test(fullTxt)) tags.push('cor');
+            if (/sagital|sagittal|l1-s1|l4-s1|t4-pa|l1-pa|sva|\bpi\b|\bpt\b|\bss\b|osteotom|roussouly|\bgap\b|espondilolist/.test(fullTxt)) tags.push('sag');
+            if (/coronal|csvl|asc-r|ascr|vbt|cobb|nash|axial|bending|t1\s*tilt|clavic|oblicuidad|c7-s1|t7-s1|\bbao\b|ap\b/.test(fullTxt)) tags.push('cor');
             if (/cervic|c2-c7|c2\s*tilt|csva|acdf/.test(fullTxt)) tags.push('cerv');
             if (tags.length === 1) return ['all', 'sag', 'cor', 'cerv'];
             return tags;
@@ -298,7 +385,6 @@
                 card.style.display = visible ? '' : 'none';
             });
 
-            // Si al filtrar no queda ninguna tarjeta visible abierta, abrir la primera visible
             const visibleCards = cards.filter(c => c.style.display !== 'none');
             const anyOpen = visibleCards.some(c => c.dataset.spOpen === '1');
             if (!anyOpen && visibleCards.length > 0) {
@@ -313,13 +399,37 @@
             }
         }
 
+        function mountFilterBarCleanly(container, bar) {
+            // Si el contenedor de tarjetas es el área con scroll dentro de un <aside> flex-col,
+            // colocar #sp-proj-filter-bar justo ARRIBA del área con scroll (debajo de "Sistema Listo")
+            // para evitar que en iPhone/Safari se asomen tarjetas por encima del filtro al hacer scroll.
+            try {
+                const cSt = window.getComputedStyle(container);
+                const parent = container.parentNode;
+                const pSt = parent ? window.getComputedStyle(parent) : null;
+                const containerScrolls = /(auto|scroll)/.test(cSt.overflowY || '');
+                const parentIsFlexCol = !!(pSt && pSt.display.includes('flex') && pSt.flexDirection === 'column');
+
+                if (containerScrolls && parent && parentIsFlexCol) {
+                    bar.classList.remove('sp-pf-sticky-fallback');
+                    if (bar.parentNode !== parent || bar.nextElementSibling !== container) {
+                        parent.insertBefore(bar, container);
+                    }
+                    return;
+                }
+            } catch (e) {}
+
+            // Fallback: sticky con máscara sólida superior
+            bar.classList.add('sp-pf-sticky-fallback');
+            if (bar.parentNode !== container) {
+                container.insertBefore(bar, container.firstElementChild);
+            }
+        }
+
         function ensureSidebarFilterAndAccordions() {
             const container = getSidebarCardsContainer();
             if (!container) return;
 
-            const tx = L();
-
-            // 1. Barra superior de filtro por proyección + botón expandir/colapsar todo
             let bar = document.getElementById('sp-proj-filter-bar');
             if (!bar) {
                 bar = document.createElement('div');
@@ -333,12 +443,11 @@
                         <button type="button" id="sp-acc-toggle-all" style="flex:0 0 auto;padding:5px 7px;border-radius:7px;font-size:11px;font-weight:800;border:1px solid rgba(71,85,105,0.85);background:rgba(30,41,59,0.9);color:#cbd5e1;cursor:pointer;line-height:1;" title="Expand / Collapse All">⊞</button>
                     </div>
                 `;
-                container.insertBefore(bar, container.firstElementChild);
 
                 bar.querySelectorAll('[data-sp-pf]').forEach(btn => {
                     btn.onclick = () => applyProjectionFilter(btn.getAttribute('data-sp-pf'));
                 });
-                document.getElementById('sp-acc-toggle-all').onclick = () => {
+                bar.querySelector('#sp-acc-toggle-all').onclick = () => {
                     const cards = getAllAccordionCards(container).filter(c => c.style.display !== 'none');
                     state.allExpanded = !state.allExpanded;
                     cards.forEach((c, idx) => setCardOpenState(c, state.allExpanded ? true : (idx === 0)));
@@ -346,9 +455,9 @@
                 };
             }
 
+            mountFilterBarCleanly(container, bar);
             refreshFilterBarLabels();
 
-            // 2. Convertir cada tarjeta de módulo en acordeón limpio (idempotente)
             const cards = getAllAccordionCards(container);
             const firstRun = !container.dataset.spAccBooted;
 
@@ -363,12 +472,9 @@
                 card.classList.add('sp-acc-card');
                 hdr.classList.add('sp-acc-hdr');
 
-                if (!hdr.querySelector('.sp-acc-chev')) {
-                    const chev = document.createElement('span');
-                    chev.className = 'sp-acc-chev';
-                    chev.textContent = '▾';
-                    hdr.appendChild(chev);
-                }
+                // Eliminar cualquier span viejo de V1–V3 (ahora usamos ::after en CSS inmune a setLanguage)
+                const oldChev = hdr.querySelector('.sp-acc-chev');
+                if (oldChev) oldChev.remove();
 
                 hdr.addEventListener('click', (e) => {
                     if (e.target.closest('button, input, select, a')) return;
@@ -376,7 +482,6 @@
                     if (currentlyOpen) {
                         setCardOpenState(card, false);
                     } else {
-                        // Modo acordeón limpio: al abrir una sección, colapsar las demás si no está activo "Expandir todo"
                         if (!state.allExpanded) {
                             getAllAccordionCards(container).forEach(other => {
                                 if (other !== card && other.dataset.spOpen === '1') {
@@ -388,7 +493,6 @@
                     }
                 });
 
-                // Estado inicial: dejar abiertas las 2 primeras tarjetas esenciales y colapsadas las demás
                 setCardOpenState(card, firstRun ? (idx < 2) : false);
                 card.dataset.spAccInit = '1';
             });
@@ -417,7 +521,7 @@
         }
 
         // ====================================================================
-        // 3. COORDINADOR DE PANELES FLOTANTES (CERO SOLAPAMIENTO EN MÓVIL/TABLET)
+        // 3. COORDINADOR DE PANELES FLOTANTES + AUTO-CLAMP AL ROTAR TABLET/MÓVIL
         // ====================================================================
         const FLOATING_PANELS = [
             { id: 'sp-cage-float-panel', bodyId: 'sp-cage-fl-body', minBtnId: 'sp-cage-fl-min' },
@@ -443,9 +547,8 @@
                     if (spec.id === activePanelId) return;
                     if (!isPanelExpanded(spec)) return;
                     const minBtn = document.getElementById(spec.minBtnId);
-                    if (minBtn) {
-                        minBtn.click();
-                    } else {
+                    if (minBtn) minBtn.click();
+                    else {
                         const b = document.getElementById(spec.bodyId);
                         if (b) b.classList.add('hidden');
                     }
@@ -453,6 +556,23 @@
             } finally {
                 setTimeout(() => { state.coordBusy = false; }, 120);
             }
+        }
+
+        function clampFloatingPanelsToViewport() {
+            const allIds = [...FLOATING_PANELS.map(s => s.id), 'sp-ref-panel', 'sp-dicom-wl-panel'];
+            allIds.forEach(id => {
+                const p = document.getElementById(id);
+                if (!p || p.classList.contains('hidden')) return;
+                if (!p.style.left || p.style.left === 'auto') return;
+                const pw = p.offsetParent ? p.offsetParent.clientWidth : window.innerWidth;
+                const ph = p.offsetParent ? p.offsetParent.clientHeight : window.innerHeight;
+                const curL = parseFloat(p.style.left) || 8;
+                const curT = parseFloat(p.style.top) || 48;
+                const maxL = Math.max(4, pw - p.offsetWidth - 4);
+                const maxT = Math.max(4, ph - 48);
+                p.style.left = `${Math.max(4, Math.min(maxL, curL))}px`;
+                p.style.top = `${Math.max(4, Math.min(maxT, curT))}px`;
+            });
         }
 
         function initFloatingPanelCoordinator() {
@@ -485,6 +605,9 @@
                 attributes: true,
                 attributeFilter: ['class', 'style']
             });
+
+            window.addEventListener('resize', clampFloatingPanelsToViewport);
+            window.addEventListener('orientationchange', () => setTimeout(clampFloatingPanelsToViewport, 200));
         }
 
         // ====================================================================
@@ -527,11 +650,8 @@
                     e.preventDefault();
                     e.stopPropagation();
                     const calBtn = findCalibrationButtonInSidebar();
-                    if (calBtn) {
-                        calBtn.click();
-                    } else if (typeof activateTool === 'function') {
-                        activateTool('calibration', 'Calibration');
-                    }
+                    if (calBtn) calBtn.click();
+                    else if (typeof activateTool === 'function') activateTool('calibration', 'Calibration');
                 };
                 toolbar.insertBefore(badge, toolbar.firstElementChild);
             }
@@ -561,30 +681,8 @@
             }
         }
 
-        // Enganches ligeros para mantener sincronizado el indicador y el idioma
-        if (typeof draw === 'function') {
-            const prevDraw = draw;
-            draw = function() {
-                const r = prevDraw.apply(this, arguments);
-                updateCalibrationBadge();
-                return r;
-            };
-        }
-
-        if (typeof setLanguage === 'function') {
-            const prevSetLang = setLanguage;
-            setLanguage = function(lang) {
-                const r = prevSetLang.apply(this, arguments);
-                refreshFilterBarLabels();
-                updateCalibrationBadge();
-                return r;
-            };
-        }
-
-
         // ====================================================================
         // 5. NORMALIZADOR AUTOMÁTICO VBT -> ASC-R PARA CASA COMERCIAL
-        //    (Actualiza interfaz, presets, placeholders, WhatsApp y Orden PDF)
         // ====================================================================
         function replaceVbtWithAscr(str) {
             if (!str || typeof str !== 'string') return str;
@@ -629,7 +727,6 @@
             const runOnCommercialModals = () => {
                 const byId = document.getElementById('sp-commercial-modal');
                 if (byId) sanitizeCommercialModalDom(byId);
-                // También buscar cualquier modal abierto cuyo título sea Pedido Quirúrgico / Casa Comercial
                 document.querySelectorAll('div[class*="fixed"]').forEach(el => {
                     if (!el || el.classList.contains('hidden')) return;
                     const txt = (el.textContent || '').slice(0, 180);
@@ -649,7 +746,6 @@
                 }
             }, true);
 
-            // Interceptar copia al portapapeles (WhatsApp) para garantizar ASC-R en el texto copiado
             if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
                 const origWriteText = navigator.clipboard.writeText.bind(navigator.clipboard);
                 navigator.clipboard.writeText = function(text) {
@@ -657,7 +753,6 @@
                 };
             }
 
-            // Interceptar generación de ventana imprimible PDF de Casa Comercial para garantizar ASC-R
             const origWinOpen = window.open;
             if (typeof origWinOpen === 'function') {
                 window.open = function() {
@@ -680,17 +775,39 @@
             runOnCommercialModals();
         }
 
+        if (typeof draw === 'function') {
+            const prevDraw = draw;
+            draw = function() {
+                const r = prevDraw.apply(this, arguments);
+                updateCalibrationBadge();
+                return r;
+            };
+        }
+
+        if (typeof setLanguage === 'function') {
+            const prevSetLang = setLanguage;
+            setLanguage = function(lang) {
+                const r = prevSetLang.apply(this, arguments);
+                refreshFilterBarLabels();
+                updateCalibrationBadge();
+                fixHeaderIconsLayout();
+                return r;
+            };
+        }
+
         function bootstrapDesign() {
             injectUnifiedThemeCSS();
             ensureSidebarFilterAndAccordions();
             initFloatingPanelCoordinator();
             updateCalibrationBadge();
+            fixHeaderIconsLayout();
             initCommercialAscrNormalizer();
         }
 
         document.addEventListener('sp-lang-sync', () => {
             refreshFilterBarLabels();
             updateCalibrationBadge();
+            fixHeaderIconsLayout();
             initCommercialAscrNormalizer();
         });
 
@@ -701,8 +818,11 @@
         });
 
         bootstrapDesign();
-        setInterval(updateCalibrationBadge, 2500);
+        setInterval(() => {
+            updateCalibrationBadge();
+            fixHeaderIconsLayout();
+        }, 2500);
     } catch (err) {
-        console.warn('Módulo diseno_pro V1:', err);
+        console.warn('Módulo diseno_pro V4:', err);
     }
 })();

@@ -1,5 +1,5 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V2 (cervical_pro.js):
+// MÓDULO INDEPENDIENTE V3 (cervical_pro.js):
 // 6. PERFIL SAGITAL CERVICAL Y PLACA ACDF (UNIFICADO EN POSICIÓN #6)
 // - Unifica el módulo 6 nativo (C2-C7, cSVA, C2 Tilt) con los parámetros
 //   cervicales avanzados (T1 Slope, C0-C2, Mismatch T1S − CL) y el material
@@ -1342,6 +1342,18 @@
                 state.tempPoints = [];
                 state.hoverPt = null;
                 const r = prevDeact.apply(this, arguments);
+                refreshAllCervUI();
+                return r;
+            };
+        }
+
+        if (typeof switchStage === 'function') {
+            const prevSw = switchStage;
+            switchStage = function() {
+                state.activeSubTool = null;
+                state.tempPoints = [];
+                state.hoverPt = null;
+                const r = prevSw.apply(this, arguments);
                 refreshAllCervUI();
                 return r;
             };
