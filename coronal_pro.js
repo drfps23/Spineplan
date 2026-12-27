@@ -1,14 +1,17 @@
 // ============================================================================
-// MÓDULO INDEPENDIENTE V3 (coronal_pro.js): PLANO CORONAL, BALANCE Y BENDING (7E)
+// MÓDULO INDEPENDIENTE V4 (coronal_pro.js): PLANO CORONAL, BALANCE Y BENDING
 // - UNIFICACIÓN LIMPIA: Incorpora Ángulo de Cobb Coronal y Cefálicas Femorales
-//   dentro de 7E y oculta automáticamente la tarjeta antigua "Plano Coronal"
-//   para reducir la cantidad de módulos y evitar duplicados.
+//   y oculta automáticamente la tarjeta antigua "10. Plano Coronal"
 // - Plomada Coronal configurable C7-S1 / T7-S1 (centro C7 o T7 → centro S1)
 //   con distancia horizontal en cm/mm (o px) y sincronización con BaoC7_X / BaoS1_X
 // - Balance de Hombros (Ángulo Clavicular CA), T1 Tilt, Cefálicas Femorales y
 //   Oblicuidad Pélvica (PO)
-// - Flexibilidad en Bending (%) para 3 curvas con captura desde Cobb actual o
-//   medición directa 4-clics + Panel flotante en pantalla (PC, tablet y celular)
+// - NUEVO V4:
+//   * AVT (Apical Vertebral Translation / Traslación de la Vértebra Apical)
+//     Torácica (AVT-T) y Lumbar (AVT-L) en cm respecto a línea vertical C7PL/CSVL
+//   * Longitud Espinal Vertical T1–T12 y T1–L5 en cm (calibrador horizontal/vertical)
+//   * Soporte Pre-Op / Post-Op en window.getCoronalProSummary(measOpt, cmOpt)
+// - Flexibilidad en Bending (%) para 3 curvas + Panel flotante en pantalla
 // ============================================================================
 
 (function() {
@@ -22,13 +25,17 @@
         ];
 
         const TOOL_META = {
-            cor_cobb_ap:   { pts: 4, color: '#38bdf8' },
-            cor_femoral:   { pts: 2, color: '#22d3ee' },
-            cor_plumb:     { pts: 2, color: '#38bdf8' },
-            cor_t1:        { pts: 2, color: '#a78bfa' },
-            cor_shoulder:  { pts: 2, color: '#f59e0b' },
-            cor_pelvic:    { pts: 2, color: '#10b981' },
-            cor_cobb_bend: { pts: 4, color: '#f472b6' }
+            cor_cobb_ap:    { pts: 4, color: '#38bdf8' },
+            cor_femoral:    { pts: 2, color: '#22d3ee' },
+            cor_plumb:      { pts: 2, color: '#38bdf8' },
+            cor_t1:         { pts: 2, color: '#a78bfa' },
+            cor_shoulder:   { pts: 2, color: '#f59e0b' },
+            cor_pelvic:     { pts: 2, color: '#10b981' },
+            cor_avt_t:      { pts: 2, color: '#f97316' },
+            cor_avt_l:      { pts: 2, color: '#fb7185' },
+            cor_len_t1t12:  { pts: 2, color: '#2dd4bf' },
+            cor_len_t1l5:   { pts: 2, color: '#818cf8' },
+            cor_cobb_bend:  { pts: 4, color: '#f472b6' }
         };
 
         const nativeRefs = {
@@ -70,7 +77,7 @@
         if (typeof I18N !== 'undefined') {
             Object.assign(I18N.en, {
                 mod_7e_cor: "7E. Coronal Plane, Balance & Bending",
-                cor_sub: "Cobb AP, Femoral Heads, C7/T7-S1, Shoulders & Bending",
+                cor_sub: "Cobb, AVT, T1-T12 / T1-L5 Length, Balance & Bending",
                 cor_btn_panel: "📐 Live Coronal & Bending Panel",
                 cor_btn_cobb_ap: "📐 Coronal Cobb",
                 cor_btn_fem: "🦴 Femoral Heads",
@@ -79,13 +86,18 @@
                 cor_btn_t1: "📐 T1 Tilt",
                 cor_btn_sh: "⚖️ Shoulders (CA)",
                 cor_btn_pel: "🦴 Pelvic Obliq.",
+                cor_avt_len_hdr: "AVT & Spinal Length (cm)",
+                cor_btn_avt_t: "↔️ AVT Thoracic",
+                cor_btn_avt_l: "↔️ AVT Lumbar",
+                cor_btn_t1t12: "↕️ Length T1–T12",
+                cor_btn_t1l5: "↕️ Length T1–L5",
                 cor_btn_cancel: "❌ Cancel Trace",
                 cor_bend_hdr: "Bending Flexibility (%)",
                 cor_clear: "Clear Coronal"
             });
             Object.assign(I18N.es, {
                 mod_7e_cor: "7E. Plano Coronal, Balance y Flexibilidad",
-                cor_sub: "Cobb AP, Cefálicas Femorales, C7/T7-S1, Hombros y Bending",
+                cor_sub: "Cobb, AVT, Long. T1-T12 / T1-L5, Balance y Bending",
                 cor_btn_panel: "📐 Panel Coronal y Bending (En Pantalla)",
                 cor_btn_cobb_ap: "📐 Ángulo de Cobb",
                 cor_btn_fem: "🦴 Cefálicas Femorales",
@@ -94,6 +106,11 @@
                 cor_btn_t1: "📐 T1 Tilt",
                 cor_btn_sh: "⚖️ Hombros (CA)",
                 cor_btn_pel: "🦴 Oblic. Pélvica",
+                cor_avt_len_hdr: "AVT y Longitud Espinal (cm)",
+                cor_btn_avt_t: "↔️ AVT Torácica",
+                cor_btn_avt_l: "↔️ AVT Lumbar",
+                cor_btn_t1t12: "↕️ Long. T1–T12",
+                cor_btn_t1l5: "↕️ Long. T1–L5",
                 cor_btn_cancel: "❌ Cancelar Trazado",
                 cor_bend_hdr: "Flexibilidad en Bending (%)",
                 cor_clear: "Limpiar Coronal"
@@ -173,17 +190,17 @@
 
             const cards = Array.from(container.children).filter(el => el && el.tagName === 'DIV');
             for (const card of cards) {
-                if (card.id === 'sp-cor-card' || card.id === 'sp-rot-card' || card.id === 'sp-cage-card' || card.id === 'sp-cerv-card' || card.id === 'sp-proj-filter-bar') continue;
+                if (card.id === 'sp-cor-card' || card.id === 'sp-rot-card' || card.id === 'sp-cage-card' || card.id === 'sp-cerv-card' || card.id === 'sp-adv-imp-card' || card.id === 'sp-proj-filter-bar') continue;
                 const hdr = card.firstElementChild;
                 if (!hdr) continue;
                 const hdrTxt = (hdr.textContent || '').toLowerCase();
                 const hdrI18n = (hdr.getAttribute('data-i18n') || '').toLowerCase();
 
-                // Identificar EXCLUSIVAMENTE el antiguo módulo "10. Plano Coronal" (nunca tocar 8. Roussouly ni 9. GAP Score!)
+                // Identificar EXCLUSIVAMENTE el antiguo módulo "10. Plano Coronal" (nunca tocar Roussouly ni Abelin-Genevois)
                 const isLegacyCoronal =
                     (/plano\s*coronal|coronal\s*plane|an[aá]lisis\s*coronal|coronal\s*analysis|escoliosis\s*\(ap\)/i.test(hdrTxt) ||
                      /^mod_cor/i.test(hdrI18n)) &&
-                    !/7b|7c|7d|7e|roussouly|\bgap\b|\bbao\b|espondilolist|mapeo|tornillo|screw|barra|rod|asc-r|vbt|rotaci|osteotom|sagital|cervic|b[aá]sic|p[eé]lvic/.test(hdrTxt);
+                    !/7b|7c|7d|7e|roussouly|abelin|genevois|\bgap\b|\bbao\b|espondilolist|mapeo|tornillo|screw|barra|rod|asc-r|vbt|rotaci|osteotom|sagital|cervic|b[aá]sic|p[eé]lvic/.test(hdrTxt);
 
                 if (!isLegacyCoronal) continue;
 
@@ -199,7 +216,6 @@
                     }
                 });
 
-                // Ocultar definitivamente el módulo duplicado
                 card.dataset.spMergedHidden = '1';
                 card.style.display = 'none';
                 break;
@@ -216,7 +232,6 @@
                 return;
             }
             if (typeof activateTool === 'function' && typeof window.currentResults !== 'undefined') {
-                // Si el núcleo de index.html soporta 'cobb_coronal', activarlo directo
                 try {
                     const fnStr = (typeof draw === 'function') ? draw.toString() : '';
                     if (fnStr.includes('cobb_coronal')) {
@@ -226,7 +241,6 @@
                     }
                 } catch (e) {}
             }
-            // Fallback nativo propio (4 clics) compatible con Bending y ASC-R
             startOrCancelCoronalTool('cor_cobb_ap');
         }
 
@@ -239,21 +253,22 @@
                 nativeRefs.femoralBtn.click();
                 return;
             }
-            // Fallback propio 2-clics (altura ΔH en cm/mm + ángulo ° entre cabezas femorales)
             startOrCancelCoronalTool('cor_femoral');
         }
 
         // ====================================================================
-        // 1. CÁLCULOS GEOMÉTRICOS CORONALES Y FLEXIBILIDAD EN BENDING
+        // 1. CÁLCULOS GEOMÉTRICOS CORONALES (PLOMADA, AVT, LONGITUD, BENDING)
         // ====================================================================
-        function formatDistValue(pxVal, cmPerPx) {
+        function formatDistValue(pxVal, cmPerPx, forceCm) {
             const absPx = Math.abs(pxVal);
             if (cmPerPx && cmPerPx > 0) {
                 const cm = absPx * cmPerPx;
                 const mm = cm * 10;
                 return {
-                    cm, mm,
-                    shortTxt: cm >= 1 ? `${cm.toFixed(1)} cm` : `${Math.round(mm)} mm`,
+                    cm: Math.round(cm * 10) / 10,
+                    mm: Math.round(mm),
+                    shortTxt: (forceCm || cm >= 1) ? `${cm.toFixed(1)} cm` : `${Math.round(mm)} mm`,
+                    cmTxt: `${cm.toFixed(1)} cm`,
                     fullTxt: `${cm.toFixed(1)} cm (${Math.round(mm)} mm)`,
                     calibrated: true
                 };
@@ -261,6 +276,7 @@
             return {
                 cm: null, mm: null,
                 shortTxt: `${Math.round(absPx)} px`,
+                cmTxt: `${Math.round(absPx)} px`,
                 fullTxt: `${Math.round(absPx)} px`,
                 calibrated: false
             };
@@ -271,7 +287,7 @@
             const pTop = m.points[0];
             const pS1  = m.points[1];
             const dx = pTop.x - pS1.x;
-            const dist = formatDistValue(dx, cmPerPx);
+            const dist = formatDistValue(dx, cmPerPx, false);
             const isEs = isEsLang();
             const dirTxt = Math.abs(dx) < 1.5
                 ? (isEs ? 'Centrado' : 'Centered')
@@ -288,6 +304,50 @@
             };
         }
 
+        function computeAvt(m, cmPerPx) {
+            if (!m || !m.points || m.points.length < 2) return null;
+            const pApex = m.points[0]; // Centro vértebra apical
+            const pRef  = m.points[1]; // Línea de referencia vertical (C7PL o CSVL/S1)
+            const dx = pApex.x - pRef.x;
+            const dist = formatDistValue(dx, cmPerPx, true); // Siempre en cm cuando está calibrado
+            const isEs = isEsLang();
+            const dirTxt = Math.abs(dx) < 1.5
+                ? (isEs ? 'Centrado' : 'Centered')
+                : (dx > 0 ? (isEs ? 'Der. pant.' : 'R-scr') : (isEs ? 'Izq. pant.' : 'L-scr'));
+            const isThor = (m.type === 'cor_avt_t');
+            const label = isThor ? 'AVT-T' : 'AVT-L';
+            return {
+                label,
+                isThor,
+                dx,
+                dist,
+                dirTxt,
+                cm: dist.cm,
+                text: `${dist.cmTxt}${Math.abs(dx) >= 1.5 ? ' (' + dirTxt + ')' : ''}`
+            };
+        }
+
+        function computeSpinalLength(m, cmPerPx) {
+            if (!m || !m.points || m.points.length < 2) return null;
+            const pTop = m.points[0].y <= m.points[1].y ? m.points[0] : m.points[1];
+            const pBot = m.points[0].y <= m.points[1].y ? m.points[1] : m.points[0];
+            const dy = Math.abs(pBot.y - pTop.y);
+            if (dy < 2) return null;
+            const dist = formatDistValue(dy, cmPerPx, true); // Siempre en cm cuando está calibrado
+            const isT1T12 = (m.type === 'cor_len_t1t12');
+            const label = isT1T12 ? 'T1–T12' : 'T1–L5';
+            return {
+                label,
+                isT1T12,
+                pTop,
+                pBot,
+                dy,
+                dist,
+                cm: dist.cm,
+                text: dist.cmTxt
+            };
+        }
+
         function computeHorizontalTilt(m, cmPerPx) {
             if (!m || !m.points || m.points.length < 2) return null;
             const pL = (m.points[0].x <= m.points[1].x) ? m.points[0] : m.points[1];
@@ -298,7 +358,7 @@
 
             const degAbs = Math.abs((Math.atan2(dy, dx) * 180) / Math.PI);
             const degRounded = Math.round(degAbs * 10) / 10;
-            const distH = formatDistValue(dy, cmPerPx);
+            const distH = formatDistValue(dy, cmPerPx, false);
             const isEs = isEsLang();
             const highSide = Math.abs(dy) < 1.5
                 ? (isEs ? 'Nivelado' : 'Level')
@@ -348,18 +408,23 @@
             return deg !== null ? Math.round(deg) : null;
         }
 
-        window.getCoronalProSummary = function() {
-            const list = getCorMeasurements();
-            const cmVal = window.cmPerPx || null;
+        // API pública (acepta measList y cmPerPx opcionales para comparar Pre-Op vs Post-Op en PDF)
+        window.getCoronalProSummary = function(measListOpt, cmPerPxOpt) {
+            const list = getCorMeasurements(measListOpt);
+            const cmVal = (cmPerPxOpt !== undefined) ? cmPerPxOpt : (window.cmPerPx || null);
             const lastOf = (tp) => {
                 const f = list.filter(m => m.type === tp);
                 return f.length ? f[f.length - 1] : null;
             };
-            const plumbM = lastOf('cor_plumb');
-            const t1M    = lastOf('cor_t1');
-            const shM    = lastOf('cor_shoulder');
-            const pelM   = lastOf('cor_pelvic');
-            const femM   = lastOf('cor_femoral');
+            const plumbM  = lastOf('cor_plumb');
+            const t1M     = lastOf('cor_t1');
+            const shM     = lastOf('cor_shoulder');
+            const pelM    = lastOf('cor_pelvic');
+            const femM    = lastOf('cor_femoral');
+            const avtTM   = lastOf('cor_avt_t');
+            const avtLM   = lastOf('cor_avt_l');
+            const t1t12M  = lastOf('cor_len_t1t12');
+            const t1l5M   = lastOf('cor_len_t1l5');
 
             const bendings = CURVE_DEFS.map(def => {
                 const rec = state.bendings[def.id] || {};
@@ -373,12 +438,16 @@
                 shoulder: shM    ? computeHorizontalTilt(shM, cmVal) : null,
                 pelvic:   pelM   ? computeHorizontalTilt(pelM, cmVal) : (femM ? computeHorizontalTilt(femM, cmVal) : null),
                 femoral:  femM   ? computeHorizontalTilt(femM, cmVal) : null,
+                avtT:     avtTM  ? computeAvt(avtTM, cmVal) : null,
+                avtL:     avtLM  ? computeAvt(avtLM, cmVal) : null,
+                lenT1T12: t1t12M ? computeSpinalLength(t1t12M, cmVal) : null,
+                lenT1L5:  t1l5M  ? computeSpinalLength(t1l5M, cmVal) : null,
                 bendings
             };
         };
 
         // ====================================================================
-        // 2. RENDERIZADO EN LIENZO
+        // 2. RENDERIZADO EN LIENZO (PLOMADA, AVT, LONGITUD T1-T12/T1-L5, ETC.)
         // ====================================================================
         function drawPillLabel(targetCtx, text, x, y, borderHex, textHex, sc) {
             targetCtx.save();
@@ -429,7 +498,6 @@
                 const minY = Math.min(pTop.y, pS1.y) - 24 / sc;
                 const maxY = Math.max(pTop.y, pS1.y) + 24 / sc;
 
-                // Sincronizar con implantes.js (Coronal Balance)
                 if (typeof window.currentResults === 'object' && window.currentResults) {
                     window.currentResults['BaoC7_X'] = pTop.x;
                     window.currentResults['BaoS1_X'] = pS1.x;
@@ -481,6 +549,123 @@
 
                 if (!m.textPos) m.textPos = { x: Math.max(pTop.x, pS1.x) + 14 / sc, y: barY };
                 drawPillLabel(targetCtx, `${calc.label}: ${calc.text}`, m.textPos.x, m.textPos.y, calc.statusColor, '#f8fafc', sc);
+            } else if (m.type === 'cor_avt_t' || m.type === 'cor_avt_l') {
+                const calc = computeAvt(m, cmVal);
+                if (!calc) { targetCtx.restore(); return; }
+                const pApex = m.points[0];
+                const pRef  = m.points[1];
+                const clr = TOOL_META[m.type].color;
+
+                // Línea vertical de referencia (C7PL / CSVL) pasando por pRef.x hasta la altura del ápice
+                const vMinY = Math.min(pApex.y, pRef.y) - 22 / sc;
+                const vMaxY = Math.max(pApex.y, pRef.y) + 22 / sc;
+                targetCtx.beginPath();
+                targetCtx.moveTo(pRef.x, vMinY);
+                targetCtx.lineTo(pRef.x, vMaxY);
+                targetCtx.strokeStyle = 'rgba(226, 232, 240, 0.58)';
+                targetCtx.lineWidth = 1.35 / sc;
+                targetCtx.setLineDash([5 / sc, 4 / sc]);
+                targetCtx.stroke();
+                targetCtx.setLineDash([]);
+
+                // Barra horizontal de traslación apical (AVT) a la altura exacta de pApex.y
+                targetCtx.beginPath();
+                targetCtx.moveTo(pRef.x, pApex.y);
+                targetCtx.lineTo(pApex.x, pApex.y);
+                targetCtx.strokeStyle = clr;
+                targetCtx.lineWidth = 2.4 / sc;
+                targetCtx.stroke();
+
+                // Topes verticales en ambos extremos de la barra AVT
+                const cap = 5.5 / sc;
+                [pRef.x, pApex.x].forEach(ex => {
+                    targetCtx.beginPath();
+                    targetCtx.moveTo(ex, pApex.y - cap);
+                    targetCtx.lineTo(ex, pApex.y + cap);
+                    targetCtx.strokeStyle = clr;
+                    targetCtx.lineWidth = 1.8 / sc;
+                    targetCtx.stroke();
+                });
+
+                // Cruz en el centro de la vértebra apical
+                const cr = 6.5 / sc;
+                targetCtx.beginPath();
+                targetCtx.moveTo(pApex.x - cr, pApex.y); targetCtx.lineTo(pApex.x + cr, pApex.y);
+                targetCtx.moveTo(pApex.x, pApex.y - cr); targetCtx.lineTo(pApex.x, pApex.y + cr);
+                targetCtx.strokeStyle = '#ffffff';
+                targetCtx.lineWidth = 1.3 / sc;
+                targetCtx.stroke();
+
+                drawEndpointDot(targetCtx, pApex, clr, sc, isLive);
+                drawEndpointDot(targetCtx, pRef, '#cbd5e1', sc, isLive);
+
+                if (!m.textPos) {
+                    const outX = pApex.x >= pRef.x ? (pApex.x + 12 / sc) : (pRef.x + 12 / sc);
+                    m.textPos = { x: outX, y: pApex.y };
+                }
+                drawPillLabel(targetCtx, `${calc.label}: ${calc.text}`, m.textPos.x, m.textPos.y, clr, '#fff7ed', sc);
+            } else if (m.type === 'cor_len_t1t12' || m.type === 'cor_len_t1l5') {
+                const calc = computeSpinalLength(m, cmVal);
+                if (!calc) { targetCtx.restore(); return; }
+                const { pTop, pBot, isT1T12 } = calc;
+                const clr = TOOL_META[m.type].color;
+
+                // Separación automática: T1–T12 a la izquierda y T1–L5 a la derecha para no solaparse
+                const calX = isT1T12
+                    ? (Math.min(pTop.x, pBot.x) - 28 / sc)
+                    : (Math.max(pTop.x, pBot.x) + 28 / sc);
+
+                // Líneas horizontales punteadas desde cada platillo hacia el calibrador vertical
+                targetCtx.beginPath();
+                targetCtx.moveTo(pTop.x, pTop.y);
+                targetCtx.lineTo(calX, pTop.y);
+                targetCtx.moveTo(pBot.x, pBot.y);
+                targetCtx.lineTo(calX, pBot.y);
+                targetCtx.strokeStyle = isT1T12 ? 'rgba(45, 212, 191, 0.72)' : 'rgba(129, 140, 248, 0.72)';
+                targetCtx.lineWidth = 1.3 / sc;
+                targetCtx.setLineDash([4 / sc, 3.5 / sc]);
+                targetCtx.stroke();
+                targetCtx.setLineDash([]);
+
+                // Barra vertical sólida de longitud espinal
+                targetCtx.beginPath();
+                targetCtx.moveTo(calX, pTop.y);
+                targetCtx.lineTo(calX, pBot.y);
+                targetCtx.strokeStyle = clr;
+                targetCtx.lineWidth = 2.3 / sc;
+                targetCtx.stroke();
+
+                // Flechas / topes horizontales en los extremos del calibrador
+                const capW = 6 / sc;
+                [pTop.y, pBot.y].forEach(ey => {
+                    targetCtx.beginPath();
+                    targetCtx.moveTo(calX - capW, ey);
+                    targetCtx.lineTo(calX + capW, ey);
+                    targetCtx.strokeStyle = clr;
+                    targetCtx.lineWidth = 1.9 / sc;
+                    targetCtx.stroke();
+                });
+
+                // Pequeñas cruces en los centros de los platillos (T1 y T12/L5)
+                [pTop, pBot].forEach(pt => {
+                    const cr = 5.5 / sc;
+                    targetCtx.beginPath();
+                    targetCtx.moveTo(pt.x - cr, pt.y); targetCtx.lineTo(pt.x + cr, pt.y);
+                    targetCtx.moveTo(pt.x, pt.y - cr); targetCtx.lineTo(pt.x, pt.y + cr);
+                    targetCtx.strokeStyle = clr;
+                    targetCtx.lineWidth = 1.4 / sc;
+                    targetCtx.stroke();
+                    drawEndpointDot(targetCtx, pt, clr, sc, isLive);
+                });
+
+                const midY = (pTop.y + pBot.y) / 2;
+                if (!m.textPos) {
+                    m.textPos = {
+                        x: isT1T12 ? (calX - 108 / sc) : (calX + 10 / sc),
+                        y: midY
+                    };
+                }
+                drawPillLabel(targetCtx, `${calc.label}: ${calc.text}`, m.textPos.x, m.textPos.y, clr, '#f8fafc', sc);
             } else if (m.type === 'cor_t1' || m.type === 'cor_shoulder' || m.type === 'cor_pelvic' || m.type === 'cor_femoral') {
                 const calc = computeHorizontalTilt(m, cmVal);
                 if (!calc) { targetCtx.restore(); return; }
@@ -505,7 +690,6 @@
                 targetCtx.stroke();
 
                 if (m.type === 'cor_femoral') {
-                    // Anillos discretos marcando las cabezas femorales
                     [pL, pR].forEach(pt => {
                         targetCtx.beginPath();
                         targetCtx.arc(pt.x, pt.y, 10 / sc, 0, 2 * Math.PI);
@@ -592,6 +776,44 @@
                 targetCtx.strokeStyle = '#ffffff';
                 targetCtx.setLineDash([]);
                 targetCtx.stroke();
+            } else if ((state.activeSubTool === 'cor_avt_t' || state.activeSubTool === 'cor_avt_l') && pts.length === 1 && state.hoverPt) {
+                // Vertical en hoverPt.x + horizontal en pts[0].y
+                targetCtx.beginPath();
+                targetCtx.moveTo(state.hoverPt.x, Math.min(pts[0].y, state.hoverPt.y) - 20 / sc);
+                targetCtx.lineTo(state.hoverPt.x, Math.max(pts[0].y, state.hoverPt.y) + 20 / sc);
+                targetCtx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
+                targetCtx.lineWidth = 1.4 / sc;
+                targetCtx.setLineDash([5 / sc, 3 / sc]);
+                targetCtx.stroke();
+                targetCtx.beginPath();
+                targetCtx.moveTo(pts[0].x, pts[0].y);
+                targetCtx.lineTo(state.hoverPt.x, pts[0].y);
+                targetCtx.strokeStyle = clr;
+                targetCtx.lineWidth = 2.2 / sc;
+                targetCtx.setLineDash([]);
+                targetCtx.stroke();
+                const dPrev = formatDistValue(pts[0].x - state.hoverPt.x, window.cmPerPx, true);
+                drawPillLabel(targetCtx, `AVT: ${dPrev.cmTxt}`, state.hoverPt.x + 10 / sc, pts[0].y, clr, '#fff7ed', sc);
+            } else if ((state.activeSubTool === 'cor_len_t1t12' || state.activeSubTool === 'cor_len_t1l5') && pts.length === 1 && state.hoverPt) {
+                const isT1T12 = state.activeSubTool === 'cor_len_t1t12';
+                const calX = isT1T12
+                    ? (Math.min(pts[0].x, state.hoverPt.x) - 26 / sc)
+                    : (Math.max(pts[0].x, state.hoverPt.x) + 26 / sc);
+                targetCtx.beginPath();
+                targetCtx.moveTo(pts[0].x, pts[0].y); targetCtx.lineTo(calX, pts[0].y);
+                targetCtx.moveTo(state.hoverPt.x, state.hoverPt.y); targetCtx.lineTo(calX, state.hoverPt.y);
+                targetCtx.strokeStyle = 'rgba(203, 213, 225, 0.6)';
+                targetCtx.lineWidth = 1.3 / sc;
+                targetCtx.setLineDash([4 / sc, 3 / sc]);
+                targetCtx.stroke();
+                targetCtx.beginPath();
+                targetCtx.moveTo(calX, pts[0].y); targetCtx.lineTo(calX, state.hoverPt.y);
+                targetCtx.strokeStyle = clr;
+                targetCtx.lineWidth = 2.2 / sc;
+                targetCtx.setLineDash([]);
+                targetCtx.stroke();
+                const dPrev = formatDistValue(state.hoverPt.y - pts[0].y, window.cmPerPx, true);
+                drawPillLabel(targetCtx, `${isT1T12 ? 'T1–T12' : 'T1–L5'}: ${dPrev.cmTxt}`, calX + 10 / sc, (pts[0].y + state.hoverPt.y) / 2, clr, '#f8fafc', sc);
             } else if (state.activeSubTool === 'cor_cobb_bend' || state.activeSubTool === 'cor_cobb_ap') {
                 if (pts.length >= 2) {
                     targetCtx.beginPath();
@@ -640,6 +862,26 @@
                 return stepIdx === 0
                     ? (isEs ? `📏 ${state.plumbRef} (1/2): Toca el CENTRO del cuerpo vertebral de ${topName}.` : `📏 ${state.plumbRef} (1/2): Tap the CENTER of the ${topName} vertebral body.`)
                     : (isEs ? `📏 ${state.plumbRef} (2/2): Toca el CENTRO del platillo superior de S1.` : `📏 ${state.plumbRef} (2/2): Tap the CENTER of the S1 superior endplate.`);
+            }
+            if (subTool === 'cor_avt_t') {
+                return stepIdx === 0
+                    ? (isEs ? '↔️ AVT Torácica (1/2): Toca el CENTRO de la vértebra apical torácica.' : '↔️ Thoracic AVT (1/2): Tap the CENTER of the thoracic apical vertebra.')
+                    : (isEs ? '↔️ AVT Torácica (2/2): Toca la línea de plomada C7PL (centro de C7 o sobre la plomada).' : '↔️ Thoracic AVT (2/2): Tap the C7PL vertical reference (C7 center or plumb line).');
+            }
+            if (subTool === 'cor_avt_l') {
+                return stepIdx === 0
+                    ? (isEs ? '↔️ AVT Lumbar (1/2): Toca el CENTRO de la vértebra apical lumbar.' : '↔️ Lumbar AVT (1/2): Tap the CENTER of the lumbar apical vertebra.')
+                    : (isEs ? '↔️ AVT Lumbar (2/2): Toca la línea CSVL (centro de S1 o sobre la línea media sacra).' : '↔️ Lumbar AVT (2/2): Tap the CSVL vertical reference (S1 center or CSVL).');
+            }
+            if (subTool === 'cor_len_t1t12') {
+                return stepIdx === 0
+                    ? (isEs ? '↕️ Longitud T1–T12 (1/2): Toca el centro del platillo SUPERIOR de T1.' : '↕️ T1–T12 Length (1/2): Tap the midpoint of the T1 SUPERIOR endplate.')
+                    : (isEs ? '↕️ Longitud T1–T12 (2/2): Toca el centro del platillo INFERIOR de T12.' : '↕️ T1–T12 Length (2/2): Tap the midpoint of the T12 INFERIOR endplate.');
+            }
+            if (subTool === 'cor_len_t1l5') {
+                return stepIdx === 0
+                    ? (isEs ? '↕️ Longitud T1–L5 (1/2): Toca el centro del platillo SUPERIOR de T1.' : '↕️ T1–L5 Length (1/2): Tap the midpoint of the T1 SUPERIOR endplate.')
+                    : (isEs ? '↕️ Longitud T1–L5 (2/2): Toca el centro del platillo INFERIOR de L5.' : '↕️ T1–L5 Length (2/2): Tap the midpoint of the L5 INFERIOR endplate.');
             }
             if (subTool === 'cor_femoral') {
                 return stepIdx === 0
@@ -779,6 +1021,10 @@
                 const sum = window.getCoronalProSummary();
                 let doneMsg = isEsLang() ? '✅ Medición coronal registrada.' : '✅ Coronal measurement saved.';
                 if (finishedType === 'cor_plumb' && sum.plumb) doneMsg = `✅ ${sum.plumb.label}: ${sum.plumb.text}`;
+                else if (finishedType === 'cor_avt_t' && sum.avtT) doneMsg = `✅ AVT Torácica: ${sum.avtT.text}`;
+                else if (finishedType === 'cor_avt_l' && sum.avtL) doneMsg = `✅ AVT Lumbar: ${sum.avtL.text}`;
+                else if (finishedType === 'cor_len_t1t12' && sum.lenT1T12) doneMsg = `✅ Longitud T1–T12: ${sum.lenT1T12.text}`;
+                else if (finishedType === 'cor_len_t1l5' && sum.lenT1L5) doneMsg = `✅ Longitud T1–L5: ${sum.lenT1L5.text}`;
                 else if (finishedType === 'cor_femoral' && sum.femoral) doneMsg = `✅ ${isEsLang() ? 'Cefálicas Femorales' : 'Femoral Heads'}: ${sum.femoral.text}`;
                 else if (finishedType === 'cor_t1' && sum.t1Tilt) doneMsg = `✅ T1 Tilt: ${sum.t1Tilt.text}`;
                 else if (finishedType === 'cor_shoulder' && sum.shoulder) doneMsg = `✅ ${isEsLang() ? 'Hombros' : 'Shoulders'}: ${sum.shoulder.text}`;
@@ -792,7 +1038,7 @@
         }
 
         // ====================================================================
-        // 4. PANEL FLOTANTE EN PANTALLA (PLANO CORONAL + BENDING EN VIVO)
+        // 4. PANEL FLOTANTE EN PANTALLA (PLANO CORONAL + AVT + LONGITUD + BENDING)
         // ====================================================================
         function buildBendingTableHtml() {
             const isEs = isEsLang();
@@ -877,7 +1123,7 @@
             panel = document.createElement('div');
             panel.id = 'sp-cor-float-panel';
             panel.className = 'hidden absolute top-14 right-2 sm:right-3 bg-gray-950/95 border border-sky-500/85 rounded-xl shadow-2xl z-40 backdrop-blur-md select-none text-xs text-gray-200 overflow-hidden';
-            panel.style.width = window.innerWidth < 640 ? '284px' : '328px';
+            panel.style.width = window.innerWidth < 640 ? '284px' : '332px';
             panel.style.maxWidth = '94vw';
 
             panel.innerHTML = `
@@ -891,10 +1137,10 @@
                         <button type="button" id="sp-cor-fl-close" class="text-gray-300 hover:text-white bg-gray-800 rounded px-1.5 py-0.5 text-[11px] font-bold leading-none">&times;</button>
                     </div>
                 </div>
-                <div id="sp-cor-fl-body" class="p-2.5 space-y-2 cursor-default max-h-[76vh] overflow-y-auto">
+                <div id="sp-cor-fl-body" class="p-2.5 space-y-2 cursor-default max-h-[78vh] overflow-y-auto">
                     <div id="sp-cor-fl-step" class="hidden bg-amber-950/60 border border-amber-500/70 rounded-lg px-2 py-1 text-[10px] text-amber-200 font-bold"></div>
 
-                    <!-- Cobb Coronal + Cefálicas Femorales (absorbidas del módulo Plano Coronal) -->
+                    <!-- Cobb Coronal + Cefálicas Femorales -->
                     <div class="grid grid-cols-2 gap-1.5">
                         <button type="button" id="cor-fl-btn-cobb" class="bg-sky-700/90 hover:bg-sky-600 text-white border border-sky-400/70 rounded py-1.5 px-2 text-[10.5px] font-extrabold">📐 Ángulo de Cobb</button>
                         <button type="button" id="cor-fl-btn-fem" class="bg-cyan-800/85 hover:bg-cyan-700 text-cyan-100 border border-cyan-500/70 rounded py-1.5 px-2 text-[10.5px] font-extrabold">🦴 Cefálicas Fem.</button>
@@ -914,6 +1160,20 @@
                             <button type="button" id="cor-fl-btn-sh" class="bg-amber-900/70 hover:bg-amber-700 text-amber-100 border border-amber-600/60 rounded py-1 text-[10px] font-bold">Hombros</button>
                             <button type="button" id="cor-fl-btn-pel" class="bg-emerald-900/70 hover:bg-emerald-700 text-emerald-100 border border-emerald-600/60 rounded py-1 text-[10px] font-bold">Pelvis</button>
                         </div>
+
+                        <!-- AVT (Torácica / Lumbar) y Longitud Espinal (T1-T12 / T1-L5) -->
+                        <div class="pt-1.5 border-t border-gray-800 space-y-1">
+                            <span id="sp-cor-fl-avt-hdr" class="text-[9.5px] font-bold uppercase text-orange-300 block">AVT y Longitud Espinal (cm)</span>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button type="button" id="cor-fl-btn-avt-t" class="bg-orange-900/70 hover:bg-orange-700 text-orange-100 border border-orange-500/60 rounded py-1 text-[10px] font-bold">↔️ AVT Tor.</button>
+                                <button type="button" id="cor-fl-btn-avt-l" class="bg-rose-900/70 hover:bg-rose-700 text-rose-100 border border-rose-500/60 rounded py-1 text-[10px] font-bold">↔️ AVT Lumb.</button>
+                            </div>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button type="button" id="cor-fl-btn-t1t12" class="bg-teal-900/70 hover:bg-teal-700 text-teal-100 border border-teal-500/60 rounded py-1 text-[10px] font-bold">↕️ T1–T12</button>
+                                <button type="button" id="cor-fl-btn-t1l5" class="bg-indigo-900/70 hover:bg-indigo-700 text-indigo-100 border border-indigo-500/60 rounded py-1 text-[10px] font-bold">↕️ T1–L5</button>
+                            </div>
+                        </div>
+
                         <div id="sp-cor-fl-metrics" class="text-[10.5px] space-y-0.5 pt-1 border-t border-gray-800"></div>
                     </div>
 
@@ -978,6 +1238,10 @@
             document.getElementById('cor-fl-btn-t1').onclick    = () => startOrCancelCoronalTool('cor_t1');
             document.getElementById('cor-fl-btn-sh').onclick    = () => startOrCancelCoronalTool('cor_shoulder');
             document.getElementById('cor-fl-btn-pel').onclick   = () => startOrCancelCoronalTool('cor_pelvic');
+            document.getElementById('cor-fl-btn-avt-t').onclick = () => startOrCancelCoronalTool('cor_avt_t');
+            document.getElementById('cor-fl-btn-avt-l').onclick = () => startOrCancelCoronalTool('cor_avt_l');
+            document.getElementById('cor-fl-btn-t1t12').onclick = () => startOrCancelCoronalTool('cor_len_t1t12');
+            document.getElementById('cor-fl-btn-t1l5').onclick  = () => startOrCancelCoronalTool('cor_len_t1l5');
             document.getElementById('cor-fl-clear-bend').onclick = () => {
                 state.bendings = { pt: { standing: '', bending: '' }, mt: { standing: '', bending: '' }, tll: { standing: '', bending: '' } };
                 persistBendings();
@@ -1003,7 +1267,7 @@
         }
 
         // ====================================================================
-        // 5. TARJETA LATERAL 7E UNIFICADA + SINCRONIZACIÓN UI
+        // 5. TARJETA LATERAL UNIFICADA + SINCRONIZACIÓN UI
         // ====================================================================
         function refreshAllCoronalUI(activeInputEl) {
             const isEs = isEsLang();
@@ -1034,6 +1298,10 @@
             setToolBtn('cor-btn-t1', 'cor_t1', tr('cor_btn_t1', '📐 T1 Tilt'), 'tool-btn border border-violet-500/70 bg-violet-950/40 hover:bg-violet-800/60 text-violet-200 rounded px-1.5 py-1.5 text-[11px] font-bold');
             setToolBtn('cor-btn-sh', 'cor_shoulder', tr('cor_btn_sh', '⚖️ Shoulders'), 'tool-btn border border-amber-500/70 bg-amber-950/40 hover:bg-amber-800/60 text-amber-200 rounded px-1.5 py-1.5 text-[11px] font-bold');
             setToolBtn('cor-btn-pel', 'cor_pelvic', tr('cor_btn_pel', '🦴 Pelvic Obliq.'), 'tool-btn border border-emerald-500/70 bg-emerald-950/40 hover:bg-emerald-800/60 text-emerald-200 rounded px-1.5 py-1.5 text-[11px] font-bold');
+            setToolBtn('cor-btn-avt-t', 'cor_avt_t', tr('cor_btn_avt_t', '↔️ AVT Torácica'), 'tool-btn border border-orange-500/75 bg-orange-950/45 hover:bg-orange-800/60 text-orange-200 rounded px-1.5 py-1.5 text-[11px] font-bold');
+            setToolBtn('cor-btn-avt-l', 'cor_avt_l', tr('cor_btn_avt_l', '↔️ AVT Lumbar'), 'tool-btn border border-rose-500/75 bg-rose-950/45 hover:bg-rose-800/60 text-rose-200 rounded px-1.5 py-1.5 text-[11px] font-bold');
+            setToolBtn('cor-btn-t1t12', 'cor_len_t1t12', tr('cor_btn_t1t12', '↕️ Long. T1–T12'), 'tool-btn border border-teal-500/75 bg-teal-950/45 hover:bg-teal-800/60 text-teal-200 rounded px-1.5 py-1.5 text-[11px] font-bold');
+            setToolBtn('cor-btn-t1l5', 'cor_len_t1l5', tr('cor_btn_t1l5', '↕️ Long. T1–L5'), 'tool-btn border border-indigo-500/75 bg-indigo-950/45 hover:bg-indigo-800/60 text-indigo-200 rounded px-1.5 py-1.5 text-[11px] font-bold');
 
             setToolBtn('cor-fl-btn-cobb', 'cor_cobb_ap', tr('cor_btn_cobb_ap', '📐 Cobb AP'), 'bg-sky-700/90 hover:bg-sky-600 text-white border border-sky-400/70 rounded py-1.5 px-2 text-[10.5px] font-extrabold');
             setToolBtn('cor-fl-btn-fem', 'cor_femoral', tr('cor_btn_fem', '🦴 Cefálicas Fem.'), 'bg-cyan-800/85 hover:bg-cyan-700 text-cyan-100 border border-cyan-500/70 rounded py-1.5 px-2 text-[10.5px] font-extrabold');
@@ -1041,17 +1309,25 @@
             setToolBtn('cor-fl-btn-t1', 'cor_t1', 'T1 Tilt', 'bg-violet-900/70 hover:bg-violet-700 text-violet-100 border border-violet-600/60 rounded py-1 text-[10px] font-bold');
             setToolBtn('cor-fl-btn-sh', 'cor_shoulder', isEs ? 'Hombros' : 'Shoulders', 'bg-amber-900/70 hover:bg-amber-700 text-amber-100 border border-amber-600/60 rounded py-1 text-[10px] font-bold');
             setToolBtn('cor-fl-btn-pel', 'cor_pelvic', 'Pelvis', 'bg-emerald-900/70 hover:bg-emerald-700 text-emerald-100 border border-emerald-600/60 rounded py-1 text-[10px] font-bold');
+            setToolBtn('cor-fl-btn-avt-t', 'cor_avt_t', isEs ? '↔️ AVT Tor.' : '↔️ Thor. AVT', 'bg-orange-900/70 hover:bg-orange-700 text-orange-100 border border-orange-500/60 rounded py-1 text-[10px] font-bold');
+            setToolBtn('cor-fl-btn-avt-l', 'cor_avt_l', isEs ? '↔️ AVT Lumb.' : '↔️ Lumb. AVT', 'bg-rose-900/70 hover:bg-rose-700 text-rose-100 border border-rose-500/60 rounded py-1 text-[10px] font-bold');
+            setToolBtn('cor-fl-btn-t1t12', 'cor_len_t1t12', '↕️ T1–T12', 'bg-teal-900/70 hover:bg-teal-700 text-teal-100 border border-teal-500/60 rounded py-1 text-[10px] font-bold');
+            setToolBtn('cor-fl-btn-t1l5', 'cor_len_t1l5', '↕️ T1–L5', 'bg-indigo-900/70 hover:bg-indigo-700 text-indigo-100 border border-indigo-500/60 rounded py-1 text-[10px] font-bold');
 
             const metricRows = [];
             const cobbVal = detectLatestCoronalCobbOnCanvas();
             if (cobbVal !== null) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">Cobb AP:</span><strong class="text-sky-300">${cobbVal}°</strong></div>`);
+            if (sum.avtT) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">AVT-T:</span><strong class="text-orange-300">${esc(sum.avtT.text)}</strong></div>`);
+            if (sum.avtL) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">AVT-L:</span><strong class="text-rose-300">${esc(sum.avtL.text)}</strong></div>`);
+            if (sum.lenT1T12) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">${isEs ? 'Long. T1–T12:' : 'T1–T12 Length:'}</span><strong class="text-teal-300">${esc(sum.lenT1T12.text)}</strong></div>`);
+            if (sum.lenT1L5) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">${isEs ? 'Long. T1–L5:' : 'T1–L5 Length:'}</span><strong class="text-indigo-300">${esc(sum.lenT1L5.text)}</strong></div>`);
             if (sum.femoral) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">${isEs ? 'Cefálicas Fem.:' : 'Femoral Heads:'}</span><strong class="text-cyan-300">${esc(sum.femoral.text)}</strong></div>`);
             if (sum.plumb) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">${esc(sum.plumb.label)}:</span><strong style="color:${sum.plumb.statusColor}">${esc(sum.plumb.text)}</strong></div>`);
             if (sum.t1Tilt) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">T1 Tilt:</span><strong class="text-violet-300">${esc(sum.t1Tilt.text)}</strong></div>`);
             if (sum.shoulder) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">${isEs ? 'Hombros (CA):' : 'Shoulders (CA):'}</span><strong class="text-amber-300">${esc(sum.shoulder.text)}</strong></div>`);
             if (sum.pelvic && (!sum.femoral || sum.pelvic !== sum.femoral)) metricRows.push(`<div class="flex justify-between"><span class="text-gray-400">${isEs ? 'Oblic. Pélvica:' : 'Pelvic Obliq.:'}</span><strong class="text-emerald-300">${esc(sum.pelvic.text)}</strong></div>`);
 
-            const emptyMetricHtml = `<div class="text-[10px] text-gray-500 italic">${isEs ? 'Usa Cobb, Cefálicas, Plomada C7/T7-S1, T1, Hombros o Pelvis en la Rx AP.' : 'Use Cobb, Femoral Heads, C7/T7-S1, T1, Shoulders, or Pelvis on AP X-Ray.'}</div>`;
+            const emptyMetricHtml = `<div class="text-[10px] text-gray-500 italic">${isEs ? 'Mide Cobb, AVT, T1–T12, T1–L5, Plomada, Hombros o Pelvis en la Rx AP.' : 'Measure Cobb, AVT, T1–T12, T1–L5, Plumb, Shoulders, or Pelvis on AP X-Ray.'}</div>`;
             const metricsHtml = metricRows.length ? metricRows.join('') : emptyMetricHtml;
 
             ['sp-cor-side-metrics', 'sp-cor-fl-metrics'].forEach(id => {
@@ -1071,6 +1347,8 @@
 
             const flTitle = document.getElementById('sp-cor-fl-title');
             if (flTitle) flTitle.textContent = isEs ? 'Plano Coronal y Bending' : 'Coronal Plane & Bending';
+            const flAvtHdr = document.getElementById('sp-cor-fl-avt-hdr');
+            if (flAvtHdr) flAvtHdr.textContent = tr('cor_avt_len_hdr', isEs ? 'AVT y Longitud Espinal (cm)' : 'AVT & Spinal Length (cm)');
             const flBendHdr = document.getElementById('sp-cor-fl-bend-hdr');
             if (flBendHdr) flBendHdr.textContent = tr('cor_bend_hdr', isEs ? 'Flexibilidad en Bending (%)' : 'Bending Flexibility (%)');
 
@@ -1111,7 +1389,7 @@
             card.innerHTML = `
                 <div class="bg-sky-900/35 px-3 py-2 text-sm font-semibold text-sky-300" data-i18n="mod_7e_cor">7E. Coronal Plane, Balance & Bending</div>
                 <div class="p-3 bg-gray-900/50 space-y-2.5">
-                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="cor_sub">Cobb AP, Femoral Heads, C7/T7-S1, Shoulders & Bending</span>
+                    <span class="text-[10px] text-gray-400 uppercase tracking-wider block" data-i18n="cor_sub">Cobb, AVT, T1-T12 / T1-L5 Length, Balance & Bending</span>
 
                     <button type="button" id="cor-btn-panel" class="w-full border border-sky-500 bg-sky-600/25 hover:bg-sky-600 text-sky-200 hover:text-white rounded px-2 py-2 text-xs font-bold transition-colors shadow" data-i18n="cor_btn_panel">📐 Live Coronal & Bending Panel</button>
 
@@ -1134,6 +1412,19 @@
                             <button type="button" id="cor-btn-sh" data-i18n="cor_btn_sh">⚖️ Shoulders</button>
                             <button type="button" id="cor-btn-pel" data-i18n="cor_btn_pel">🦴 Pelvic</button>
                         </div>
+
+                        <div class="pt-1.5 border-t border-gray-800 space-y-1.5">
+                            <span class="text-[10px] font-bold uppercase text-orange-300 block" data-i18n="cor_avt_len_hdr">AVT & Spinal Length (cm)</span>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button type="button" id="cor-btn-avt-t" data-i18n="cor_btn_avt_t">↔️ AVT Thoracic</button>
+                                <button type="button" id="cor-btn-avt-l" data-i18n="cor_btn_avt_l">↔️ AVT Lumbar</button>
+                            </div>
+                            <div class="grid grid-cols-2 gap-1">
+                                <button type="button" id="cor-btn-t1t12" data-i18n="cor_btn_t1t12">↕️ Length T1–T12</button>
+                                <button type="button" id="cor-btn-t1l5" data-i18n="cor_btn_t1l5">↕️ Length T1–L5</button>
+                            </div>
+                        </div>
+
                         <div id="sp-cor-side-metrics" class="pt-1 border-t border-gray-800 space-y-0.5 text-[10.5px]"></div>
                     </div>
 
@@ -1159,6 +1450,10 @@
             document.getElementById('cor-btn-t1').onclick    = () => startOrCancelCoronalTool('cor_t1');
             document.getElementById('cor-btn-sh').onclick    = () => startOrCancelCoronalTool('cor_shoulder');
             document.getElementById('cor-btn-pel').onclick   = () => startOrCancelCoronalTool('cor_pelvic');
+            document.getElementById('cor-btn-avt-t').onclick = () => startOrCancelCoronalTool('cor_avt_t');
+            document.getElementById('cor-btn-avt-l').onclick = () => startOrCancelCoronalTool('cor_avt_l');
+            document.getElementById('cor-btn-t1t12').onclick = () => startOrCancelCoronalTool('cor_len_t1t12');
+            document.getElementById('cor-btn-t1l5').onclick  = () => startOrCancelCoronalTool('cor_len_t1l5');
             document.getElementById('cor-btn-clear').onclick = () => {
                 measurements = measurements.filter(m => !m || !TOOL_META[m.type]);
                 if (typeof stageData !== 'undefined' && stageData[currentStage]) stageData[currentStage].measurements = measurements;
@@ -1323,6 +1618,6 @@
             setLanguage(currentLang);
         }
     } catch (err) {
-        console.warn('Módulo coronal_pro V2:', err);
+        console.warn('Módulo coronal_pro V4:', err);
     }
 })();
